@@ -19,10 +19,10 @@
  * its tests is decided from the new run, before anything is settled.
  */
 
-/** What the page shows: addresses, process and thread ids set to fixed values. */
+/** What the page shows: addresses (always 12 dots, so an 11-digit and a 12-digit address read the same), process and thread ids set to fixed values. */
 export function normalise(out: string) {
   return out
-    .replace(/0x[0-9a-f]{6,16}/g, m => '0x' + '·'.repeat(Math.min(12, m.length - 2)))
+    .replace(/0x[0-9a-f]{6,16}/g, () => '0x' + '·'.repeat(12))
     .replace(/==\d+==/g, '==1==')
     // Rust 1.9x panics name the OS thread id: thread 'main' (402) panicked
     .replace(/(thread '[^']*') \(\d+\)/g, '$1 (1)')
