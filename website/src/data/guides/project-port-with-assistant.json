@@ -127,6 +127,7 @@
   "py-run": [
    {
     "show": "$ python3 orders.py data/orders.csv",
+    "cmd": "python3 orders.py data/orders.csv",
     "out": "customer       orders  items      total\nAna Souza           3      9      69.49\nZoë Kim             2      5      52.00\nOkafor, Chidi       1      1      12.99\nBen Okafor          1     10      12.00\n7 orders, 146.48 in total\n",
     "exit": 0
    }
@@ -134,21 +135,25 @@
   "py-errors": [
    {
     "show": "$ python3 orders.py data/bad-rows.csv; echo \"exit code $?\"",
+    "cmd": "python3 orders.py data/bad-rows.csv; echo \"exit code $?\"",
     "out": "warning: line 3: skipped\nwarning: line 4: skipped\ncustomer       orders  items      total\nAna Souza           2      8      19.50\n2 orders, 19.50 in total\n2 row(s) skipped\nexit code 0\n",
     "exit": 0
    },
    {
     "show": "$ python3 orders.py data/missing.csv; echo \"exit code $?\"",
+    "cmd": "python3 orders.py data/missing.csv; echo \"exit code $?\"",
     "out": "error: cannot read data/missing.csv: No such file or directory\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ python3 orders.py data/columns.csv; echo \"exit code $?\"",
+    "cmd": "python3 orders.py data/columns.csv; echo \"exit code $?\"",
     "out": "error: data/columns.csv: missing column(s): quantity, unit_price\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ python3 orders.py data/empty.csv; echo \"exit code $?\"",
+    "cmd": "python3 orders.py data/empty.csv; echo \"exit code $?\"",
     "out": "no orders\nexit code 0\n",
     "exit": 0
    }
@@ -156,6 +161,7 @@
   "draft-build": [
    {
     "show": "$ cargo build    # only the lines that start with error",
+    "cmd": "set -o pipefail; cargo build 2>&1 | grep -E '^error'",
     "out": "error[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)\nerror[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)\nerror[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)\nerror[E0277]: cannot add-assign `i32` to `f64`\nerror[E0277]: cannot multiply `i32` by `f64`\nerror[E0382]: borrow of moved value: `summary`\nerror: could not compile `orders` (bin \"orders\") due to 6 previous errors\n",
     "exit": 101,
     "error": true
@@ -164,6 +170,7 @@
   "draft-clone-help": [
    {
     "show": "$ cargo build    # the help under E0382",
+    "cmd": "cargo build 2>&1 | grep -A4 '^help: you can .clone'",
     "out": "help: you can `clone` the value and consume it, but this might not be your desired behavior\n    |\n 98 |     let mut ranked: Vec<(String, HashMap<String, f64>)> = summary.clone().into_iter().collect();\n    |                                                                  ++++++++\n\n",
     "exit": 0
    }
@@ -171,6 +178,7 @@
   "draft2-build": [
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "error[E0499]: cannot borrow `reader` as mutable more than once at a time\n  --> src/main.rs:28:19\n   |\n14 |     let headers = reader.headers().unwrap();\n   |                   ------ first mutable borrow occurs here\n...\n28 |     for result in reader.records() {\n   |                   ^^^^^^ second mutable borrow occurs here\n...\n32 |         for (i, h) in headers.iter().enumerate() {\n   |                       ------- first borrow later used here\n\n",
     "exit": 101,
     "error": true
@@ -179,6 +187,7 @@
   "port-diff": [
    {
     "show": "$ diff -u draft/main.rs src/main.rs    # file dates left out",
+    "cmd": "diff -u --label draft/main.rs --label src/main.rs draft/main.rs src/main.rs",
     "out": "--- draft/main.rs\n+++ src/main.rs\n@@ -9,9 +9,9 @@\n \n // Return (line number, row) pairs. An empty file has no rows.\n fn read_rows(path: String) -> Vec<(u64, HashMap<String, String>)> {\n-    let file = File::open(path)?;\n+    let file = File::open(path.clone()).unwrap();\n     let mut reader = csv::Reader::from_reader(file);\n-    let headers = reader.headers()?;\n+    let headers = reader.headers().unwrap().clone();\n     if headers.is_empty() {\n         return Vec::new();\n     }\n@@ -26,7 +26,7 @@\n     }\n     let mut rows = Vec::new();\n     for result in reader.records() {\n-        let record = result?;\n+        let record = result.unwrap();\n         let line = record.position().unwrap().line();\n         let mut row: HashMap<String, String> = HashMap::new();\n         for (i, h) in headers.iter().enumerate() {\n@@ -76,8 +76,8 @@\n             m\n         });\n         *entry.get_mut(\"orders\").unwrap() += 1.0;\n-        *entry.get_mut(\"items\").unwrap() += quantity;\n-        *entry.get_mut(\"total\").unwrap() += quantity * price;\n+        *entry.get_mut(\"items\").unwrap() += quantity as f64;\n+        *entry.get_mut(\"total\").unwrap() += quantity as f64 * price;\n     }\n     (summary, skipped)\n }\n@@ -95,7 +95,7 @@\n         \"total\",\n         width = NAME_WIDTH\n     );\n-    let mut ranked: Vec<(String, HashMap<String, f64>)> = summary.into_iter().collect();\n+    let mut ranked: Vec<(String, HashMap<String, f64>)> = summary.clone().into_iter().collect();\n     ranked.sort_by(|a, b| b.1[\"total\"].partial_cmp(&a.1[\"total\"]).unwrap());\n     for (name, s) in ranked.iter() {\n         let short = if name.len() > NAME_WIDTH {\n",
     "exit": 1,
     "error": true
@@ -187,11 +196,13 @@
   "port-run": [
    {
     "show": "$ python3 original/orders.py data/orders.csv",
+    "cmd": "python3 original/orders.py data/orders.csv",
     "out": "customer       orders  items      total\nAna Souza           3      9      69.49\nZoë Kim             2      5      52.00\nOkafor, Chidi       1      1      12.99\nBen Okafor          1     10      12.00\n7 orders, 146.48 in total\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/orders.csv",
+    "cmd": "cargo run -q -- data/orders.csv",
     "out": "customer       orders  items      total\nAna Souza           3      9      69.49\nZoë Kim             2      5      52.00\nOkafor, Chidi       1      1      12.99\nBen Okafor          1     10      12.00\n7 orders, 146.48 in total\n",
     "exit": 0
    }
@@ -199,6 +210,7 @@
   "port-clippy": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      2 index.html#len_zero\n      1 index.html#needless_borrow\n",
     "exit": 0
    }
@@ -206,6 +218,7 @@
   "lints-count": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      7 index.html#indexing_slicing\n      2 index.html#len_zero\n      1 index.html#needless_borrow\n      1 index.html#panic\n      1 index.html#string_slice\n      8 index.html#unwrap_used\n",
     "exit": 0
    }
@@ -213,6 +226,7 @@
   "lints-slice": [
    {
     "show": "$ cargo clippy    # the string_slice warning",
+    "cmd": "cargo clippy 2>&1 | grep -A7 'indexing into a string'",
     "out": "warning: indexing into a string may panic if the index is within a UTF-8 character\n   --> src/main.rs:102:14\n    |\n102 |             &name[..NAME_WIDTH]\n    |              ^^^^^^^^^^^^^^^^^^\n    |\n    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#string_slice\n    = note: requested on the command line with `-W clippy::string-slice`\n",
     "exit": 0
    }
@@ -220,11 +234,13 @@
   "edge-bad": [
    {
     "show": "$ python3 original/orders.py data/bad-rows.csv; echo \"exit code $?\"",
+    "cmd": "python3 original/orders.py data/bad-rows.csv; echo \"exit code $?\"",
     "out": "warning: line 3: skipped\nwarning: line 4: skipped\ncustomer       orders  items      total\nAna Souza           2      8      19.50\n2 orders, 19.50 in total\n2 row(s) skipped\nexit code 0\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/bad-rows.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/bad-rows.csv; echo \"exit code $?\"",
     "out": "thread 'main' (232) panicked at src/main.rs:29:29:\ncalled `Result::unwrap()` on an `Err` value: Error(UnequalLengths { pos: Some(Position { byte: 103, line: 4, record: 3 }), expected_len: 5, len: 3 })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nexit code 101\n",
     "exit": 0
    }
@@ -232,16 +248,19 @@
   "edge-spaces": [
    {
     "show": "$ python3 original/orders.py data/spaces.csv",
+    "cmd": "python3 original/orders.py data/spaces.csv",
     "out": "customer       orders  items      total\nAna Souza           1      3      13.50\nBen Okafor          1     10      12.00\n2 orders, 25.50 in total\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/spaces.csv",
+    "cmd": "cargo run -q -- data/spaces.csv",
     "out": "warning: line 2: skipped\nwarning: line 3: skipped\nno orders\n",
     "exit": 0
    },
    {
     "show": "$ python3 -c 'print(int(\" 3\"), int(\"+3\"), int(\"1_000\"), float(\" 4.50 \"))'",
+    "cmd": "python3 -c 'print(int(\" 3\"), int(\"+3\"), int(\"1_000\"), float(\" 4.50 \"))'",
     "out": "3 3 1000 4.5\n",
     "exit": 0
    }
@@ -249,11 +268,13 @@
   "edge-big": [
    {
     "show": "$ python3 original/orders.py data/big.csv",
+    "cmd": "python3 original/orders.py data/big.csv",
     "out": "customer       orders  items      total\nAna Souza           1 3000000000 30000000.00\n1 orders, 30000000.00 in total\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/big.csv",
+    "cmd": "cargo run -q -- data/big.csv",
     "out": "warning: line 2: skipped\nno orders\n",
     "exit": 0
    }
@@ -261,11 +282,13 @@
   "edge-names": [
    {
     "show": "$ python3 original/orders.py data/names.csv",
+    "cmd": "python3 original/orders.py data/names.csv",
     "out": "customer       orders  items      total\nÓlafur Þórsson      1      1      34.00\nĐặng Thu Hà         1      2       9.00\n2 orders, 43.00 in total\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/names.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/names.csv; echo \"exit code $?\"",
     "out": "customer       orders  items      total\nÓlafur Þórs         1      1      34.00\n\nthread 'main' (598) panicked at src/main.rs:102:18:\nend byte index 14 is not a char boundary; it is inside 'à' (bytes 13..15 of string)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nexit code 101\n",
     "exit": 0
    }
@@ -273,11 +296,13 @@
   "edge-ties": [
    {
     "show": "$ python3 original/orders.py data/ties.csv",
+    "cmd": "python3 original/orders.py data/ties.csv",
     "out": "customer       orders  items      total\nBen Okafor          1      2       9.00\nAna Souza           1      2       9.00\nZoë Kim             1      2       9.00\n3 orders, 27.00 in total\n",
     "exit": 0
    },
    {
     "show": "$ for i in $(seq 20); do cargo run -q -- data/ties.csv | sed -n '2,4p' | cut -d' ' -f1 | paste -sd' '; done | sort | uniq -c",
+    "cmd": "cargo build -q; for i in $(seq 20); do cargo run -q -- data/ties.csv | sed -n '2,4p' | cut -d' ' -f1 | paste -sd' '; done | sort | uniq -c",
     "out": "      3 Ana Ben Zoë\n      4 Ana Zoë Ben\n      6 Ben Ana Zoë\n      2 Ben Zoë Ana\n      3 Zoë Ana Ben\n      2 Zoë Ben Ana\n",
     "exit": 0,
     "varies": true
@@ -286,16 +311,19 @@
   "edge-errors": [
    {
     "show": "$ cargo run -q -- data/missing.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/missing.csv; echo \"exit code $?\"",
     "out": "thread 'main' (1041) panicked at src/main.rs:12:41:\ncalled `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: \"No such file or directory\" }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nexit code 101\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/columns.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/columns.csv; echo \"exit code $?\"",
     "out": "thread 'main' (1160) panicked at src/main.rs:25:9:\nmissing column(s): quantity, unit_price\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nexit code 101\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/empty.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/empty.csv; echo \"exit code $?\"",
     "out": "no orders\nexit code 0\n",
     "exit": 0
    }
@@ -303,6 +331,7 @@
   "compare-port": [
    {
     "show": "$ bash compare.sh",
+    "cmd": "bash compare.sh",
     "out": "different  data/bad-rows.csv\ndifferent  data/big.csv\ndifferent  data/columns.csv\nsame       data/empty.csv\ndifferent  data/names.csv\nsame       data/orders.csv\ndifferent  data/spaces.csv\ndifferent  data/ties.csv\ndifferent  data/missing.csv\n",
     "exit": 0,
     "varies": true
@@ -311,6 +340,7 @@
   "types-compare": [
    {
     "show": "$ bash compare.sh",
+    "cmd": "bash compare.sh",
     "out": "different  data/bad-rows.csv\nsame       data/big.csv\ndifferent  data/columns.csv\nsame       data/empty.csv\ndifferent  data/names.csv\nsame       data/orders.csv\nsame       data/spaces.csv\nsame       data/ties.csv\ndifferent  data/missing.csv\n",
     "exit": 0
    }
@@ -318,6 +348,7 @@
   "types-count": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      4 index.html#indexing_slicing\n      1 index.html#panic\n      1 index.html#string_slice\n      7 index.html#unwrap_used\n",
     "exit": 0
    }
@@ -325,21 +356,25 @@
   "errors-run": [
    {
     "show": "$ cargo run -q -- data/bad-rows.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/bad-rows.csv; echo \"exit code $?\"",
     "out": "warning: line 3: skipped (quantity \"three\" is not a whole number)\nwarning: line 4: skipped (no unit_price)\ncustomer       orders  items      total\nAna Souza           2      8      19.50\n2 orders, 19.50 in total\n2 row(s) skipped\nexit code 0\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/missing.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/missing.csv; echo \"exit code $?\"",
     "out": "error: cannot read data/missing.csv\n  caused by: No such file or directory (os error 2)\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/columns.csv; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- data/columns.csv; echo \"exit code $?\"",
     "out": "error: data/columns.csv: missing column(s): quantity, unit_price\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q; echo \"exit code $?\"",
+    "cmd": "cargo run -q; echo \"exit code $?\"",
     "out": "usage: orders FILE\nexit code 2\n",
     "exit": 0
    }
@@ -347,11 +382,13 @@
   "errors-compare": [
    {
     "show": "$ bash compare.sh",
+    "cmd": "bash compare.sh",
     "out": "same       data/bad-rows.csv\nsame       data/big.csv\nsame       data/columns.csv\nsame       data/empty.csv\ndifferent  data/names.csv\nsame       data/orders.csv\nsame       data/spaces.csv\nsame       data/ties.csv\nsame       data/missing.csv\n",
     "exit": 0
    },
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      1 index.html#indexing_slicing\n      1 index.html#string_slice\n",
     "exit": 0
    }
@@ -359,11 +396,13 @@
   "ownership-compare": [
    {
     "show": "$ bash compare.sh",
+    "cmd": "bash compare.sh",
     "out": "same       data/bad-rows.csv\nsame       data/big.csv\nsame       data/columns.csv\nsame       data/empty.csv\nsame       data/names.csv\nsame       data/orders.csv\nsame       data/spaces.csv\nsame       data/ties.csv\nsame       data/missing.csv\n",
     "exit": 0
    },
    {
     "show": "$ cargo clippy --all-targets -- -D warnings",
+    "cmd": "cargo clippy --all-targets -- -D warnings",
     "out": "",
     "exit": 0
    }
@@ -371,6 +410,7 @@
   "red": [
    {
     "show": "$ cargo test --test same_as_original    # the step 1 port; only the verdict lines",
+    "cmd": "set -o pipefail; cargo test -q --test same_as_original 2>&1 | grep -E 'files differ|^test result'",
     "out": "6 of 9 files differ: [\"data/bad-rows.csv\", \"data/big.csv\", \"data/columns.csv\", \"data/names.csv\", \"data/spaces.csv\", \"data/missing.csv\"]\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s\n",
     "exit": 101,
     "error": true,
@@ -380,6 +420,7 @@
   "test": [
    {
     "show": "$ cargo test -- --test-threads=1    # timings replaced by X.XXs",
+    "cmd": "set -o pipefail; cargo test -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "running 7 tests\ntest tests::a_cancelled_row_is_not_checked_further ... ok\ntest tests::a_short_row_is_skipped_not_fatal ... ok\ntest tests::a_word_for_a_quantity_is_skipped ... ok\ntest tests::an_underscore_in_a_number_is_a_bad_row ... ok\ntest tests::equal_totals_keep_the_order_customers_first_appear_in ... ok\ntest tests::names_are_cut_by_characters_not_bytes ... ok\ntest tests::spaces_around_numbers_are_accepted_like_python ... ok\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\nrunning 1 test\ntest the_port_behaves_like_the_original ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -387,11 +428,13 @@
   "final": [
    {
     "show": "$ cargo clippy --all-targets -- -D warnings",
+    "cmd": "cargo clippy --all-targets -- -D warnings",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- data/orders.csv",
+    "cmd": "cargo run -q -- data/orders.csv",
     "out": "customer       orders  items      total\nAna Souza           3      9      69.49\nZoë Kim             2      5      52.00\nOkafor, Chidi       1      1      12.99\nBen Okafor          1     10      12.00\n7 orders, 146.48 in total\n",
     "exit": 0
    }
@@ -399,36 +442,43 @@
   "langs": [
    {
     "show": "$ go run port.go",
+    "cmd": "go run port.go",
     "out": "strconv.Atoi(\" 3\"): 0, error: strconv.Atoi: parsing \" 3\": invalid syntax\nlen(name): 15 bytes, 11 runes\nname[:14]: \"Đặng Thu H\\xc3\", valid UTF-8: false\n",
     "exit": 0
    },
    {
     "show": "$ javac Port.java && java Port",
+    "cmd": "javac Port.java && java Port",
     "out": "Integer.parseInt(\" 3\") throws: java.lang.NumberFormatException: For input string: \" 3\"\nname.length(): 11 UTF-16 units, 15 UTF-8 bytes\n",
     "exit": 0
    },
    {
     "show": "$ kotlinc port.kt -include-runtime -d port.jar && java -jar port.jar",
+    "cmd": "kotlinc port.kt -include-runtime -d port.jar && java -jar port.jar",
     "out": "\" 3\".toInt() throws: java.lang.NumberFormatException: For input string: \" 3\"\n",
     "exit": 0
    },
    {
     "show": "$ dotnet run",
+    "cmd": "bash cs.sh port.cs",
     "out": "int.Parse(\" 3\"): 3\nname.Length: 11 UTF-16 units, 15 UTF-8 bytes\n",
     "exit": 0
    },
    {
     "show": "$ tsc --strict --target es2022 --module nodenext --types node port.ts && node port.js",
+    "cmd": "tsc --strict --target es2022 --module nodenext --types node port.ts && node port.js",
     "out": "parseInt(\" 3\"): 3\nNumber(\" 3\"): 3\nMap keys, inserted Ben, Ana, Zoë: Ben, Ana, Zoë\nobject keys, written Ben, 20, Ana, 10: 10, 20, Ben, Ana\nname.length: 11 UTF-16 units, 15 UTF-8 bytes\nname.slice(0, 14): Đặng Thu Hà\n",
     "exit": 0
    },
    {
     "show": "$ gcc -Wall -Wextra port.c -o port_c && ./port_c",
+    "cmd": "gcc -Wall -Wextra port.c -o port_c && ./port_c",
     "out": "strtol(\" 3\"): 3, unparsed rest: \"\"\n",
     "exit": 0
    },
    {
     "show": "$ g++ -std=c++20 -Wall -Wextra port.cpp -o port_cpp && ./port_cpp",
+    "cmd": "g++ -std=c++20 -Wall -Wextra port.cpp -o port_cpp && ./port_cpp",
     "out": "std::stoi(\" 3\"): 3\n",
     "exit": 0
    }

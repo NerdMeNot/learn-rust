@@ -29,12 +29,14 @@
   "modes": [
    {
     "show": "$ cargo run --bin work   # debug build; one run on this VM, 8 cores (colima), varies",
+    "cmd": "cargo run --bin work",
     "out": "debug assertions on: true\ntotal steps for 1..=300000: 35669725\nfor loop:       133.072524ms\niterator chain: 135.173913ms\n",
     "exit": 0,
     "varies": true
    },
    {
     "show": "$ cargo run --release --bin work   # one run on this VM, 8 cores (colima), varies",
+    "cmd": "cargo run --release --bin work",
     "out": "debug assertions on: false\ntotal steps for 1..=300000: 35669725\nfor loop:       26.300602ms\niterator chain: 26.242352ms\n",
     "exit": 0,
     "varies": true
@@ -43,17 +45,20 @@
   "overflow": [
    {
     "show": "$ cargo build --bin overflow && ./target/debug/overflow   # the thread id in the panic line is replaced by N",
+    "cmd": "set -o pipefail; cargo build -q --bin overflow && ./target/debug/overflow 2>&1 | sed -E \"s/(thread 'main') \\([0-9]+\\)/\\1 (N)/\"",
     "out": "debug assertions on: true\nwrapping_add: 0\nchecked_add:  None\n\nthread 'main' (N) panicked at src/bin/overflow.rs:9:34:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
     "exit": 101,
     "error": true
    },
    {
     "show": "$ cargo build -q --release --bin overflow && ./target/release/overflow",
+    "cmd": "cargo build -q --release --bin overflow && ./target/release/overflow",
     "out": "debug assertions on: false\nwrapping_add: 0\nchecked_add:  None\nx + 1:        0\n",
     "exit": 0
    },
    {
     "show": "$ cargo build --release --bin overflow --config profile.release.overflow-checks=true && ./target/release/overflow   # thread id replaced by N",
+    "cmd": "set -o pipefail; cargo build -q --release --bin overflow --config profile.release.overflow-checks=true && ./target/release/overflow 2>&1 | sed -E \"s/(thread 'main') \\([0-9]+\\)/\\1 (N)/\"",
     "out": "debug assertions on: false\nwrapping_add: 0\nchecked_add:  None\n\nthread 'main' (N) panicked at src/bin/overflow.rs:9:34:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
     "exit": 101,
     "error": true
@@ -62,46 +67,55 @@
   "asm": [
    {
     "show": "$ cargo rustc -q --release --lib -- --emit asm",
+    "cmd": "cargo rustc -q --release --lib -- --emit asm",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ sh asm.sh release sum_const",
+    "cmd": "sh asm.sh release sum_const",
     "out": "_RNvCs1sbkSINsBSH_8perf_lab9sum_const:\n\tmov\tw0, #40748\n\tmovk\tw0, #7, lsl #16\n\tret\n",
     "exit": 0
    },
    {
     "show": "$ sh asm.sh release sum_to",
+    "cmd": "sh asm.sh release sum_to",
     "out": "_RNvCs1sbkSINsBSH_8perf_lab6sum_to:\n\tcbz\tx0, .LBB0_2\n\tsub\tx8, x0, #1\n\tsub\tx9, x0, #2\n\tmul\tx10, x8, x9\n\tumulh\tx9, x8, x9\n\textr\tx9, x9, x10, #1\n\tadd\tx0, x8, x9\n\tret\n",
     "exit": 0
    },
    {
     "show": "$ sh asm.sh release sum_loop",
+    "cmd": "sh asm.sh release sum_loop",
     "out": "_RNvCs1sbkSINsBSH_8perf_lab8sum_loop:\n\tcbz\tx0, .LBB1_2\n\tsub\tx8, x0, #1\n\tsub\tx9, x0, #2\n\tmul\tx10, x8, x9\n\tumulh\tx9, x8, x9\n\textr\tx9, x9, x10, #1\n\tadd\tx0, x8, x9\n\tret\n",
     "exit": 0
    },
    {
     "show": "$ cargo rustc --lib -- --emit asm   # the debug build",
+    "cmd": "cargo rustc -q --lib -- --emit asm",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ sh asm.sh debug sum_to",
+    "cmd": "sh asm.sh debug sum_to",
     "out": "_RNvCs6D0RQGRaSru_8perf_lab6sum_to:\n\tsub\tsp, sp, #32\n\tstp\tx29, x30, [sp, #16]\n\tadd\tx29, sp, #16\n\tmov\tx1, x0\n\tstr\tx1, [sp, #8]\n\tmov\tx0, xzr\n\tbl\t_RINvYINtNtNtCsaWcbhsS8OaW_4core3ops5range5RangeyENtNtNtNtBa_4iter6traits8iterator8Iterator3sumyECs6D0RQGRaSru_8perf_lab\n\tldp\tx29, x30, [sp, #16]\n\tadd\tsp, sp, #32\n\tret\n",
     "exit": 0
    },
    {
     "show": "$ sh asm.sh debug sum_loop",
+    "cmd": "sh asm.sh debug sum_loop",
     "out": "_RNvCs6D0RQGRaSru_8perf_lab8sum_loop:\n\tsub\tsp, sp, #80\n\tstp\tx29, x30, [sp, #64]\n\tadd\tx29, sp, #64\n\tmov\tx1, x0\n\tstur\tx1, [x29, #-16]\n\tmov\tx0, xzr\n\tstr\txzr, [sp, #8]\n\tbl\t_RNvXNtNtNtCsaWcbhsS8OaW_4core4iter6traits7collectINtNtNtB8_3ops5range5RangeyENtB2_12IntoIterator9into_iterCs6D0RQGRaSru_8perf_lab\n\tstr\tx0, [sp, #16]\n\tstr\tx1, [sp, #24]\n\tb\t.LBB5_1\n\tadd\tx0, sp, #16\n\tbl\t_RNvXs4_NtNtCsaWcbhsS8OaW_4core4iter5rangeINtNtNtB9_3ops5range5RangeyENtNtNtB7_6traits8iterator8Iterator4nextCs6D0RQGRaSru_8perf_lab\n\tstr\tx0, [sp, #32]\n\tstr\tx1, [sp, #40]\n\tldr\tx8, [sp, #32]\n\ttbnz\tw8, #0, .LBB5_2\n\tb\t.LBB5_3\n\tldr\tx8, [sp, #40]\n\tstur\tx8, [x29, #-8]\n\tldr\tx9, [sp, #8]\n\tadd\tx8, x9, x8\n\tstr\tx8, [sp]\n\tsubs\tx8, x8, x9\n\tb.lo\t.LBB5_5\n\tb\t.LBB5_4\n\tldr\tx0, [sp, #8]\n\tldp\tx29, x30, [sp, #64]\n\tadd\tsp, sp, #80\n\tret\n\tldr\tx8, [sp]\n\tstr\tx8, [sp, #8]\n\tb\t.LBB5_1\n\tadrp\tx0, .Lanon.fff5426ee47afe1ffe0adc2e8d0daeb7.3\n\tadd\tx0, x0, :lo12:.Lanon.fff5426ee47afe1ffe0adc2e8d0daeb7.3\n\tbl\t_RNvNtNtCsaWcbhsS8OaW_4core9panicking11panic_const24panic_const_add_overflow\n",
     "exit": 0
    },
    {
     "show": "$ for each function: count the call instructions (bl) in sh asm.sh debug|release <function>",
+    "cmd": "for f in sum_const sum_to sum_loop; do echo \"$f: calls in debug $(sh asm.sh debug $f | grep -cw bl), in release $(sh asm.sh release $f | grep -cw bl)\"; done",
     "out": "sum_const: calls in debug 1, in release 0\nsum_to: calls in debug 1, in release 0\nsum_loop: calls in debug 3, in release 0\n",
     "exit": 0
    },
    {
     "show": "$ diff the instructions of sum_to and sum_loop in the release build (label numbers aside)",
+    "cmd": "diff <(sh asm.sh release sum_to | tail -n +2 | sed \"s/LBB[0-9]*_/LBB_/\") <(sh asm.sh release sum_loop | tail -n +2 | sed \"s/LBB[0-9]*_/LBB_/\") && echo \"sum_to and sum_loop: same instructions\"",
     "out": "sum_to and sum_loop: same instructions\n",
     "exit": 0
    }
@@ -109,22 +123,26 @@
   "profiles": [
    {
     "show": "$ cargo build --bin app",
+    "cmd": "cargo build --bin app",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ for p in release small lto one-unit abort stripped tiny; do cargo build --profile $p --bin app; done",
+    "cmd": "for p in release small lto one-unit abort stripped tiny; do cargo build -q --profile $p --bin app; done",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ stat -c '%s bytes  %n' target/*/app   # this path, Linux ARM64, rustc 1.99.1; the debug size changed with the build directory, varies",
+    "cmd": "stat -c '%9s bytes  %n' target/*/app",
     "out": "   542504 bytes  target/abort/app\n  5199912 bytes  target/debug/app\n   444224 bytes  target/lto/app\n   542824 bytes  target/one-unit/app\n   543912 bytes  target/release/app\n   547984 bytes  target/small/app\n   398168 bytes  target/stripped/app\n   332528 bytes  target/tiny/app\n",
     "exit": 0,
     "varies": true
    },
    {
     "show": "$ cargo run -q --profile tiny",
+    "cmd": "cargo run -q --profile tiny",
     "out": "   the: 4\n     a: 1\n   and: 1\n20 distinct words\n",
     "exit": 0
    }
@@ -132,11 +150,13 @@
   "unwind": [
    {
     "show": "$ cargo run --release --bin unwind",
+    "cmd": "cargo run --release --bin unwind",
     "out": "Noisy dropped\ncaught: true\n",
     "exit": 0
    },
    {
     "show": "$ cargo run --profile abort --bin unwind; echo \"exit code: $?\"    # the process id is replaced by N; \"core dumped\" depends on the system, varies",
+    "cmd": "bash -c 'cargo run --profile abort --bin unwind; echo \"exit code: $?\"' 2>&1 | sed -E 's/line [0-9]+: +[0-9]+ /line N: N /'",
     "out": "bash: line N: N Aborted                 (core dumped) cargo run --profile abort --bin unwind\nexit code: 134\n",
     "exit": 0,
     "varies": true
@@ -145,11 +165,13 @@
   "allocs": [
    {
     "show": "$ cargo run --bin allocs",
+    "cmd": "cargo run --bin allocs",
     "out": "split into Vec<String>: 10\nsplit into Vec<&str>:   2\nString::clone:          1\nRc::clone:              0\n1000 pushes, no hint:   9\n1000 pushes, capacity:  1\nformat! x100:           101\nwrite! into one String: 8\n",
     "exit": 0
    },
    {
     "show": "$ cargo run --release --bin allocs",
+    "cmd": "cargo run --release --bin allocs",
     "out": "split into Vec<String>: 10\nsplit into Vec<&str>:   2\nString::clone:          1\nRc::clone:              0\n1000 pushes, no hint:   9\n1000 pushes, capacity:  1\nformat! x100:           101\nwrite! into one String: 8\n",
     "exit": 0
    }
@@ -157,12 +179,14 @@
   "fold": [
    {
     "show": "$ cargo run --release --bin fold   # one run on this VM, 8 cores (colima), varies",
+    "cmd": "cargo run --release --bin fold",
     "out": "sum_squares(100_000_000)             result   662921401752298880, took 42ns\nsum_squares(black_box(100_000_000))  result   662921401752298880, took 0ns\nmix(100)                             result 10653220568048883440, took 0ns\nmix(black_box(100))                  result 10653220568048883440, took 167ns\nmix(100_000_000)                     result 13637911440367556603, took 139.737943ms\nmix(black_box(100_000_000))          result 13637911440367556603, took 140.87787ms\n",
     "exit": 0,
     "varies": true
    },
    {
     "show": "$ cargo rustc --release --bin fold -- --emit asm; then count the umulh instructions in the .s file",
+    "cmd": "cargo rustc -q --release --bin fold -- --emit asm && grep -c umulh target/release/deps/fold-*.s",
     "out": "1\n",
     "exit": 0
    }
@@ -170,6 +194,7 @@
   "bench": [
    {
     "show": "$ cargo bench --bench mix -- --warm-up-time 1 --measurement-time 2   # needs network the first time; one run on this VM, varies",
+    "cmd": "cargo bench -q --bench mix -- --warm-up-time 1 --measurement-time 2 2>&1 | grep -v -e '^Benchmarking' -e '^Gnuplot'",
     "out": "mix 1000 rounds         time:   [1.3309 µs 1.3371 µs 1.3432 µs]\n\n",
     "exit": 0,
     "varies": true
@@ -178,18 +203,21 @@
   "try": [
    {
     "show": "$ cargo run --bin work --config profile.dev.opt-level=3   # one run on this VM, varies",
+    "cmd": "cargo run --bin work --config profile.dev.opt-level=3",
     "out": "debug assertions on: true\ntotal steps for 1..=300000: 35669725\nfor loop:       38.423315ms\niterator chain: 37.779227ms\n",
     "exit": 0,
     "varies": true
    },
    {
     "show": "$ cargo build --release --config profile.release.debug=true; stat -c '%s bytes  %n' target/release/app   # varies with the build directory",
+    "cmd": "cargo build -q --release --bin app --config profile.release.debug=true && stat -c '%s bytes  %n' target/release/app",
     "out": "5009408 bytes  target/release/app\n",
     "exit": 0,
     "varies": true
    },
    {
     "show": "$ sed -i 's/with_capacity(1000)/with_capacity(10)/' src/bin/allocs.rs; cargo run --bin allocs | grep pushes",
+    "cmd": "sed -i 's/with_capacity(1000)/with_capacity(10)/' src/bin/allocs.rs && cargo run -q --bin allocs | grep 'pushes'",
     "out": "1000 pushes, no hint:   9\n1000 pushes, capacity:  8\n",
     "exit": 0
    }
@@ -197,27 +225,32 @@
   "langs": [
    {
     "show": "$ go run allocs.go   # Go, testing.AllocsPerRun",
+    "cmd": "go run allocs.go",
     "out": "strings.Split:            1\n1000 appends, no hint:    9\n1000 appends, capacity:   1\n",
     "exit": 0
    },
    {
     "show": "$ go tool compile -help   # the two flags that switch optimisation and inlining off",
+    "cmd": "go tool compile -help 2>&1 | grep -E '^\\s+-(N|l)\\b'",
     "out": "  -N\tdisable optimizations\n  -l\tdisable inlining\n",
     "exit": 0
    },
    {
     "show": "$ python3 allocs.py   # Python 3.13, sys.getallocatedblocks; the count can vary, varies",
+    "cmd": "python3 allocs.py",
     "out": "blocks gained by list(range(1000)): 746\nblocks gained by list(range(200)):  2\n",
     "exit": 0,
     "varies": true
    },
    {
     "show": "$ gcc -O0 -S sum.c   # C, no optimisation",
+    "cmd": "gcc -O0 -S -o - sum.c | grep -v '^\\s*\\.'",
     "out": "sum_to:\n\tsub\tsp, sp, #32\n\tstr\tx0, [sp, 8]\n\tstr\txzr, [sp, 24]\n\tstr\txzr, [sp, 16]\n\tb\t.L2\n\tldr\tx1, [sp, 24]\n\tldr\tx0, [sp, 16]\n\tadd\tx0, x1, x0\n\tstr\tx0, [sp, 24]\n\tldr\tx0, [sp, 16]\n\tadd\tx0, x0, 1\n\tstr\tx0, [sp, 16]\n\tldr\tx1, [sp, 16]\n\tldr\tx0, [sp, 8]\n\tcmp\tx1, x0\n\tbcc\t.L3\n\tldr\tx0, [sp, 24]\n\tadd\tsp, sp, 32\n\tret\n",
     "exit": 0
    },
    {
     "show": "$ gcc -O2 -S sum.c   # C, optimised",
+    "cmd": "gcc -O2 -S -o - sum.c | grep -v '^\\s*\\.'",
     "out": "sum_to:\n\tmov\tx2, x0\n\tcbz\tx0, .L4\n\tmov\tx1, 0\n\tmov\tx0, 0\n\tadd\tx0, x0, x1\n\tadd\tx1, x1, 1\n\tcmp\tx2, x1\n\tbne\t.L3\n\tret\n\tmov\tx0, 0\n\tret\n",
     "exit": 0
    }
@@ -225,16 +258,19 @@
   "perf": [
    {
     "show": "$ apt-get install linux-perf   # needs network",
+    "cmd": "apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq linux-perf >/dev/null 2>&1; perf --version",
     "out": "perf version 6.12.117\n",
     "exit": 0
    },
    {
     "show": "$ cat /proc/sys/kernel/perf_event_paranoid",
+    "cmd": "cat /proc/sys/kernel/perf_event_paranoid",
     "out": "4\n",
     "exit": 0
    },
    {
     "show": "$ perf stat -e task-clock true 2>&1 | head -2",
+    "cmd": "perf stat -e task-clock true 2>&1 | head -2",
     "out": "Error:\nAccess to performance monitoring and observability operations is limited.\n",
     "exit": 0
    }

@@ -89,7 +89,7 @@ export function writeGuide(g: ReturnType<typeof loadGuides>[number], results: Re
       // Cargo's "could not compile" summary.
       const out = failed && /^cargo (build|run|check|test|clippy)\b/.test(st.cmd) && /^(error|warning)/m.test(st.out) ? diagnostics(st.out) + '\n' : st.out
       // `varies: true` on a step in guide.yaml marks output that changes between runs: the page says so.
-      return { show: spec[i].show ?? `$ ${st.cmd}`, out: clean(out), exit: st.exit, error: failed || undefined, varies: spec[i].varies || undefined }
+      return { show: spec[i].show ?? `$ ${st.cmd}`, cmd: st.cmd, out: clean(out), exit: st.exit, error: failed || undefined, varies: spec[i].varies || undefined }
     })
     // Pin what the first run resolved, so later runs build against the same versions.
     for (const [path, text] of Object.entries<string>(r.collected ?? {})) {

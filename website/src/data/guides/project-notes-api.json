@@ -25,6 +25,7 @@
   "test": [
    {
     "show": "$ cargo test -- --test-threads=1    # needs network the first time (crates); timings replaced by X.XXs",
+    "cmd": "cargo test -- --test-threads=1 2>&1 | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "running 6 tests\ntest config::tests::defaults_when_nothing_is_set ... ok\ntest config::tests::names_the_setting_that_is_wrong ... ok\ntest config::tests::reads_both_settings ... ok\ntest domain::tests::counts_characters_not_bytes ... ok\ntest domain::tests::rejects_empty_and_blank_text ... ok\ntest domain::tests::trims_and_keeps_the_text ... ok\n\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n\nrunning 6 tests\ntest health_answers_ok ... ok\ntest invalid_text_is_422_with_a_reason ... ok\ntest memory_store_roundtrip ... ok\ntest sqlite_store_roundtrip ... ok\ntest storage_failure_is_500_and_does_not_leak_details ... ok\ntest unknown_and_malformed_ids ... ok\n\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n\n   Doc-tests notes_api\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n\n",
     "exit": 0
    }
@@ -32,46 +33,55 @@
   "serve": [
    {
     "show": "$ cargo run    # needs network the first time; the log is also copied to server.log",
+    "cmd": "cargo run 2>&1 | tee server.log",
     "out": " INFO notes_api: listening on addr=127.0.0.1:3000\n",
     "exit": null
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"learn axum\"}'",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"learn axum\"}'",
     "out": "{\"id\":1,\"text\":\"learn axum\"}\n[201]\n",
     "exit": 0
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"  ship it  \"}'",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"  ship it  \"}'",
     "out": "{\"id\":2,\"text\":\"ship it\"}\n[201]\n",
     "exit": 0
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' localhost:3000/notes",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' localhost:3000/notes",
     "out": "[{\"id\":1,\"text\":\"learn axum\"},{\"id\":2,\"text\":\"ship it\"}]\n[200]\n",
     "exit": 0
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' localhost:3000/notes/2",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' localhost:3000/notes/2",
     "out": "{\"id\":2,\"text\":\"ship it\"}\n[200]\n",
     "exit": 0
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' -X DELETE localhost:3000/notes/2",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' -X DELETE localhost:3000/notes/2",
     "out": "[204]\n",
     "exit": 0
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' localhost:3000/notes/2",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' localhost:3000/notes/2",
     "out": "{\"error\":\"no note with id 2\"}\n[404]\n",
     "exit": 0
    },
    {
     "show": "$ curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"   \"}'",
+    "cmd": "curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"   \"}'",
     "out": "{\"error\":\"text is empty\"}\n[422]\n",
     "exit": 0
    },
    {
     "show": "$ cat server.log    # what the server logged",
+    "cmd": "cat server.log",
     "out": " INFO notes_api: listening on addr=127.0.0.1:3000\n INFO notes_api::http: note created id=1\n INFO notes_api::http: note created id=2\n INFO notes_api::http: note deleted id=2\n",
     "exit": 0
    }
@@ -79,21 +89,25 @@
   "shutdown": [
    {
     "show": "$ cargo build    # needs network the first time (crates)",
+    "cmd": "cargo build",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ ./target/debug/notes-api > server.log 2>&1 &\npid=$!\ntimeout 20 sh -c 'until grep -q \"listening on\" server.log; do sleep 0.1; done'\ncurl -s -w '\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"survives a restart\"}'\nkill -TERM $pid\nwait $pid; echo \"exit status: $?\"\ncat server.log",
+    "cmd": "./target/debug/notes-api > server.log 2>&1 &\npid=$!\ntimeout 20 sh -c 'until grep -q \"listening on\" server.log; do sleep 0.1; done'\ncurl -s -w '\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d '{\"text\":\"survives a restart\"}'\nkill -TERM $pid\nwait $pid; echo \"exit status: $?\"\ncat server.log",
     "out": "{\"id\":1,\"text\":\"survives a restart\"}\nexit status: 0\n INFO notes_api: listening on addr=127.0.0.1:3000\n INFO notes_api::http: note created id=1\n INFO notes_api: shutdown signal received\n INFO notes_api: stopped\n",
     "exit": 0
    },
    {
     "show": "$ ./target/debug/notes-api > server.log 2>&1 &\npid=$!\ntimeout 20 sh -c 'until grep -q \"listening on\" server.log; do sleep 0.1; done'\ncurl -s -w '\\n' localhost:3000/notes\nkill -INT $pid\nwait $pid; echo \"exit status: $?\"\ncat server.log",
+    "cmd": "./target/debug/notes-api > server.log 2>&1 &\npid=$!\ntimeout 20 sh -c 'until grep -q \"listening on\" server.log; do sleep 0.1; done'\ncurl -s -w '\\n' localhost:3000/notes\nkill -INT $pid\nwait $pid; echo \"exit status: $?\"\ncat server.log",
     "out": "[{\"id\":1,\"text\":\"survives a restart\"}]\nexit status: 0\n INFO notes_api: listening on addr=127.0.0.1:3000\n INFO notes_api: shutdown signal received\n INFO notes_api: stopped\n",
     "exit": 0
    },
    {
     "show": "$ BIND_ADDR=nope ./target/debug/notes-api; echo \"exit status: $?\"",
+    "cmd": "BIND_ADDR=nope ./target/debug/notes-api; echo \"exit status: $?\"",
     "out": "Error: BadBind(\"nope\")\nexit status: 1\n",
     "exit": 0
    }
@@ -101,6 +115,7 @@
   "dyn-store": [
    {
     "show": "$ cargo check --bin dyn_store    # needs network the first time (crates)",
+    "cmd": "cargo check --bin dyn_store",
     "out": "error[E0038]: the trait `NoteStore` is not dyn compatible\n  --> src/bin/dyn_store.rs:5:32\n   |\n 5 |     let _store: Option<Arc<dyn NoteStore>> = None;\n   |                                ^^^^^^^^^ `NoteStore` is not dyn compatible\n   |\nnote: for a trait to be dyn compatible it needs to allow building a vtable\n      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>\n  --> src/storage/mod.rs:35:23\n   |\n35 |     fn list(&self) -> impl Future<Output = Result<Vec<Note>, StoreError>> + Send;\n   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait is not dyn compatible because method `list` references an `impl Trait` type in its return type\n36 |     fn get(&self, id: i64) -> impl Future<Output = Result<Option<Note>, StoreError>> + Send;\n   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait is not dyn compatible because method `get` references an `impl Trait` type in its return type\n37 |     fn insert(&self, text: &NoteText) -> impl Future<Output = Result<Note, StoreError>> + Send;\n   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait is not dyn compatible because method `insert` references an `impl Trait` type in its return type\n38 |     /// `true` if a note was deleted, `false` if there was none with that id.\n39 |     fn delete(&self, id: i64) -> impl Future<Output = Result<bool, StoreError>> + Send;\n   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait is not dyn compatible because method `delete` references an `impl Trait` type in its return type\n   = help: the following types implement `NoteStore`:\n             notes_api::storage::MemoryStore\n             notes_api::storage::SqliteStore\n           consider defining an enum where each variant holds one of these types,\n           implementing `NoteStore` for this new enum and using it instead\n\n",
     "exit": 101,
     "error": true
@@ -109,6 +124,7 @@
   "contract": [
    {
     "show": "$ cargo test --test api -- --test-threads=1    # needs network the first time (crates); timings replaced by X.XXs, the thread number by ID",
+    "cmd": "set -o pipefail; cargo test --test api -- --test-threads=1 2>&1 | sed -E \"s/finished in [0-9.]+s/finished in X.XXs/; s/' \\([0-9]+\\) panicked/' (ID) panicked/\"",
     "out": "running 6 tests\ntest health_answers_ok ... ok\ntest invalid_text_is_422_with_a_reason ... ok\ntest memory_store_roundtrip ... ok\ntest sqlite_store_roundtrip ... FAILED\ntest storage_failure_is_500_and_does_not_leak_details ... ok\ntest unknown_and_malformed_ids ... ok\n\nfailures:\n\n---- sqlite_store_roundtrip stdout ----\n\nthread 'sqlite_store_roundtrip' (ID) panicked at tests/api.rs:73:5:\nassertion `left == right` failed\n  left: Some(2)\n right: Some(3)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nfailures:\n    sqlite_store_roundtrip\n\ntest result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n\nerror: test failed, to rerun pass `--test api`\n",
     "exit": 101,
     "error": true
@@ -117,21 +133,25 @@
   "checks": [
    {
     "show": "$ cargo fmt --check",
+    "cmd": "cargo fmt --check",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo clippy --all-targets -- -D warnings    # needs network the first time (crates)",
+    "cmd": "cargo clippy --all-targets -- -D warnings",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo tree --depth 1",
+    "cmd": "cargo tree --depth 1",
     "out": "notes-api v0.1.0 (/home/you/notes-api)\n├── axum v0.8.9\n├── serde v1.0.229\n├── serde_json v1.0.154\n├── sqlx v0.9.0\n├── thiserror v2.0.21\n├── tokio v1.54.1\n├── tracing v0.1.44\n└── tracing-subscriber v0.3.23\n[dev-dependencies]\n└── tower v0.5.3\n",
     "exit": 0
    },
    {
     "show": "$ grep -c '^name = ' Cargo.lock",
+    "cmd": "grep -c '^name = ' Cargo.lock",
     "out": "176\n",
     "exit": 0
    }

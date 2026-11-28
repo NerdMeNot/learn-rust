@@ -65,6 +65,7 @@
   "draft-run": [
    {
     "show": "$ cargo run -q -- logs/*.log",
+    "cmd": "cargo run -q -- logs/*.log",
     "out": "files   3\nERROR   2\nWARN    3\nINFO    7\nslowest 1840 ms\n",
     "exit": 0
    }
@@ -72,6 +73,7 @@
   "draft-missing": [
    {
     "show": "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
     "out": "thread 'tokio-rt-worker' (286) panicked at src/main.rs:42:59:\ncalled `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: \"No such file or directory\" }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nfiles   4\nERROR   2\nWARN    3\nINFO    7\nslowest 1840 ms\nexit code 0\n",
     "exit": 0,
     "varies": true
@@ -80,11 +82,13 @@
   "draft-bad": [
    {
     "show": "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
+    "cmd": "printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log; echo \"exit code $?\"",
     "out": "thread 'tokio-rt-worker' (427) panicked at src/main.rs:28:14:\ncalled `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nthread 'tokio-rt-worker' (425) panicked at src/main.rs:44:46:\ncalled `Result::unwrap()` on an `Err` value: PoisonError { .. }\n\nthread 'tokio-rt-worker' (424) panicked at src/main.rs:44:46:\ncalled `Result::unwrap()` on an `Err` value: PoisonError { .. }\n\nthread 'main' (291) panicked at src/main.rs:53:30:\ncalled `Result::unwrap()` on an `Err` value: PoisonError { .. }\nexit code 101\n",
     "exit": 0,
     "varies": true
@@ -93,6 +97,7 @@
   "draft-clippy": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      1 index.html#ptr_arg\n",
     "exit": 0
    }
@@ -100,6 +105,7 @@
   "lints": [
    {
     "show": "$ cargo clippy --all-targets -- -D warnings",
+    "cmd": "cargo clippy --all-targets -- -D warnings",
     "out": "error: writing `&String` instead of `&str` involves a new object where a slice will do\n  --> src/main.rs:10:21\n   |\n10 | fn count_line(line: &String, stats: &mut Stats) {\n   |                     ^^^^^^^\n   |\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#ptr_arg\n   = note: `-D clippy::ptr-arg` implied by `-D warnings`\n   = help: to override `-D warnings` add `#[allow(clippy::ptr_arg)]`\nhelp: change this to\n   |\n10 - fn count_line(line: &String, stats: &mut Stats) {\n10 + fn count_line(line: &str, stats: &mut Stats) {\n\nerror: used `unwrap()` on a `Result` value\n  --> src/main.rs:23:23\n   |\n23 |           let ms: u64 = line[pos + 3..]\n   |  _______________________^\n24 | |             .split_whitespace()\n25 | |             .next()\n26 | |             .unwrap()\n27 | |             .parse()\n28 | |             .unwrap();\n   | |_____________________^\n   |\n   = note: if this value is an `Err`, it will panic\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#unwrap_used\n   = note: `-D clippy::unwrap-used` implied by `-D warnings`\n   = help: to override `-D warnings` add `#[allow(clippy::unwrap_used)]`\n\nerror: used `unwrap()` on an `Option` value\n  --> src/main.rs:23:23\n   |\n23 |           let ms: u64 = line[pos + 3..]\n   |  _______________________^\n24 | |             .split_whitespace()\n25 | |             .next()\n26 | |             .unwrap()\n   | |_____________________^\n   |\n   = note: if this value is `None`, it will panic\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#unwrap_used\n\nerror: casting `u64` to `u32` may truncate the value\n  --> src/main.rs:29:49\n   |\n29 |         stats.slowest_ms = stats.slowest_ms.max(ms as u32);\n   |                                                 ^^^^^^^^^\n   |\n   = help: if this is intentional allow the lint with `#[allow(clippy::cast_possible_truncation)]` ...\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#cast_possible_truncation\n   = note: `-D clippy::cast-possible-truncation` implied by `-D warnings`\n   = help: to override `-D warnings` add `#[allow(clippy::cast_possible_truncation)]`\nhelp: ... or use `try_from` and handle the error accordingly\n   |\n29 -         stats.slowest_ms = stats.slowest_ms.max(ms as u32);\n29 +         stats.slowest_ms = stats.slowest_ms.max(u32::try_from(ms));\n\nerror: using `.clone()` on a ref-counted pointer\n  --> src/main.rs:40:21\n   |\n40 |         let stats = stats.clone();\n   |                     ^^^^^^^^^^^^^ help: try: `std::sync::Arc::<std::sync::Mutex<Stats>>::clone(&stats)`\n   |\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#clone_on_ref_ptr\n   = note: `-D clippy::clone-on-ref-ptr` implied by `-D warnings`\n   = help: to override `-D warnings` add `#[allow(clippy::clone_on_ref_ptr)]`\n\nerror: used `unwrap()` on a `Result` value\n  --> src/main.rs:42:28\n   |\n42 |             let contents = std::fs::read_to_string(&path).unwrap();\n   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n   |\n   = note: if this value is an `Err`, it will panic\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#unwrap_used\n\nerror: used `unwrap()` on a `Result` value\n  --> src/main.rs:44:33\n   |\n44 |                 let mut stats = stats.lock().unwrap();\n   |                                 ^^^^^^^^^^^^^^^^^^^^^\n   |\n   = note: if this value is an `Err`, it will panic\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#unwrap_used\n\nerror: non-binding `let` on an expression with `#[must_use]` type\n  --> src/main.rs:50:9\n   |\n50 |         let _ = handle.await;\n   |         ^^^^^^^^^^^^^^^^^^^^^\n   |\n   = help: consider explicitly using expression value\nnote: type is `std::result::Result`\n  --> src/main.rs:50:17\n   |\n50 |         let _ = handle.await;\n   |                 ^^^^^^^^^^^^\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#let_underscore_must_use\n   = note: `-D clippy::let-underscore-must-use` implied by `-D warnings`\n   = help: to override `-D warnings` add `#[allow(clippy::let_underscore_must_use)]`\n\nerror: used `unwrap()` on a `Result` value\n  --> src/main.rs:53:17\n   |\n53 |     let stats = stats.lock().unwrap();\n   |                 ^^^^^^^^^^^^^^^^^^^^^\n   |\n   = note: if this value is an `Err`, it will panic\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#unwrap_used\n",
     "exit": 101,
     "error": true
@@ -108,6 +114,7 @@
   "lints-count": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      1 index.html#cast_possible_truncation\n      1 index.html#clone_on_ref_ptr\n      1 index.html#let_underscore_must_use\n      1 index.html#ptr_arg\n      5 index.html#unwrap_used\n",
     "exit": 0
    }
@@ -115,21 +122,25 @@
   "errors-run": [
    {
     "show": "$ cargo run -q -- logs/*.log",
+    "cmd": "cargo run -q -- logs/*.log",
     "out": "files   3\nERROR   2\nWARN    3\nINFO    7\nslowest 1840 ms\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
     "out": "error: cannot read logs/missing.log\n  caused by: No such file or directory (os error 2)\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
+    "cmd": "printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log; echo \"exit code $?\"",
     "out": "error: logs/bad.log, line 1: duration \"fast\" is not a whole number of milliseconds\nexit code 1\n",
     "exit": 0
    }
@@ -137,6 +148,7 @@
   "errors-count": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      1 index.html#clone_on_ref_ptr\n      2 index.html#ptr_arg\n      2 index.html#unwrap_used\n",
     "exit": 0
    }
@@ -144,11 +156,13 @@
   "ownership-run": [
    {
     "show": "$ cargo run -q -- logs/*.log",
+    "cmd": "cargo run -q -- logs/*.log",
     "out": "files   3\nERROR   2\nWARN    3\nINFO    7\nslowest 1840 ms\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
     "out": "error: cannot read logs/missing.log\n  caused by: No such file or directory (os error 2)\nexit code 1\n",
     "exit": 0
    }
@@ -156,6 +170,7 @@
   "ownership-count": [
    {
     "show": "$ cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
+    "cmd": "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c",
     "out": "      2 index.html#unwrap_used\n",
     "exit": 0
    }
@@ -163,6 +178,7 @@
   "lock-across-await": [
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "error: future cannot be sent between threads safely\n   --> src/lib.rs:31:22\n    |\n 31 |           handles.push(tokio::spawn(async move {\n    |  ______________________^\n 32 | |             let mut stats = stats.lock().unwrap();\n 33 | |             let contents = match tokio::fs::read_to_string(&path).await {\n 34 | |                 Ok(contents) => contents,\n...   |\n 38 | |             Ok(())\n 39 | |         }));\n    | |__________^ future created by async block is not `Send`\n    |\n    = help: within `{async block@src/lib.rs:31:35: 31:45}`, the trait `Send` is not implemented for `std::sync::MutexGuard<'_, Stats>`\nnote: future is not `Send` as this value is used across an await\n   --> src/lib.rs:33:67\n    |\n 32 |             let mut stats = stats.lock().unwrap();\n    |                 --------- has type `std::sync::MutexGuard<'_, Stats>` which is not `Send`\n 33 |             let contents = match tokio::fs::read_to_string(&path).await {\n    |                                                                   ^^^^^ await occurs here, with `mut stats` maybe used later\n  ... (notes pointing into library source code trimmed)\n",
     "exit": 101,
     "error": true
@@ -171,21 +187,25 @@
   "async-run": [
    {
     "show": "$ cargo run -q -- logs/*.log",
+    "cmd": "cargo run -q -- logs/*.log",
     "out": "files   3\nERROR   2\nWARN    3\nINFO    7\nslowest 1840 ms\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
     "out": "error: cannot read logs/missing.log\n  caused by: No such file or directory (os error 2)\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
+    "cmd": "printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log; echo \"exit code $?\"",
     "out": "error: logs/bad.log, line 1: duration \"fast\" is not a whole number of milliseconds\nexit code 1\n",
     "exit": 0
    }
@@ -193,6 +213,7 @@
   "async-clippy": [
    {
     "show": "$ cargo clippy --all-targets -- -D warnings",
+    "cmd": "cargo clippy --all-targets -- -D warnings",
     "out": "",
     "exit": 0
    }
@@ -200,11 +221,13 @@
   "edge-red": [
    {
     "show": "$ cat edge_cases.rs >> src/lib.rs    # the two tests, added to step 4's code",
+    "cmd": "cat edge_cases.rs >> src/lib.rs",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo test -q --lib -- --test-threads=1",
+    "cmd": "cargo test -q --lib -- --test-threads=1",
     "out": "running 2 tests\nedge_cases::a_field_that_ends_in_ms_is_not_the_duration --- FAILED\nedge_cases::a_level_word_inside_the_message_is_not_the_level --- FAILED\n\nfailures:\n\n---- edge_cases::a_field_that_ends_in_ms_is_not_the_duration stdout ----\n\nthread 'edge_cases::a_field_that_ends_in_ms_is_not_the_duration' (1308) panicked at src/lib.rs:105:9:\nassertion `left == right` failed\n  left: 40\n right: 12\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n---- edge_cases::a_level_word_inside_the_message_is_not_the_level stdout ----\n\nthread 'edge_cases::a_level_word_inside_the_message_is_not_the_level' (1309) panicked at src/lib.rs:97:9:\nassertion `left == right` failed\n  left: Stats { error: 1, warn: 0, info: 0, slowest_ms: 0 }\n right: Stats { error: 0, warn: 1, info: 0, slowest_ms: 0 }\n\nfailures:\n    edge_cases::a_field_that_ends_in_ms_is_not_the_duration\n    edge_cases::a_level_word_inside_the_message_is_not_the_level\n\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n",
     "exit": 101,
     "error": true,
@@ -214,6 +237,7 @@
   "test": [
    {
     "show": "$ cargo test -- --test-threads=1    # timings replaced by X.XXs",
+    "cmd": "set -o pipefail; cargo test -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "running 5 tests\ntest tests::a_bad_duration_is_an_error_with_its_text ... ok\ntest tests::a_field_that_ends_in_ms_is_not_the_duration ... ok\ntest tests::a_level_word_inside_the_message_is_not_the_level ... ok\ntest tests::blank_and_unknown_lines_are_skipped ... ok\ntest tests::counts_each_level_and_keeps_the_slowest ... ok\ntest result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\nrunning 3 tests\ntest a_bad_line_names_its_file_and_line ... ok\ntest a_missing_file_is_an_error_that_names_it ... ok\ntest adds_up_several_files ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -221,26 +245,31 @@
   "final-clippy": [
    {
     "show": "$ cargo clippy --all-targets -- -D warnings",
+    "cmd": "cargo clippy --all-targets -- -D warnings",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log",
+    "cmd": "cargo run -q -- logs/*.log",
     "out": "files   3\nERROR   2\nWARN    3\nINFO    7\nslowest 1840 ms\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\"",
     "out": "error: cannot read logs/missing.log\n  caused by: No such file or directory (os error 2)\nexit code 1\n",
     "exit": 0
    },
    {
     "show": "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
+    "cmd": "printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -- logs/*.log; echo \"exit code $?\"",
+    "cmd": "cargo run -q -- logs/*.log; echo \"exit code $?\"",
     "out": "error: logs/bad.log, line 1: duration \"fast\" is not a whole number of milliseconds\nexit code 1\n",
     "exit": 0
    }

@@ -32,6 +32,7 @@
   "name-core": [
    {
     "show": "$ cargo new --lib core",
+    "cmd": "cd \"$(mktemp -d)\" && cargo new --lib core 2>&1",
     "out": "    Creating library `core` package\nwarning: package name `core` may be confused with the package with that name in Rust's standard library\nIt is recommended to use a different name to avoid problems.\nnote: the directory name is used as the package name\nhelp: to override the package name, pass `--name <pkgname>`\nnote: see more `Cargo.toml` keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html\n",
     "exit": 0
    }
@@ -39,6 +40,7 @@
   "core": [
    {
     "show": "$ cargo test -p shop-core    # timings replaced by X.XXs",
+    "cmd": "cargo test -p shop-core 2>&1 | grep -E '^(   Doc-tests)|^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "test catalog::tests::huge_totals_overflow ... ok\ntest money::tests::displays_dollars_and_cents ... ok\ntest money::tests::parses_cents_only ... ok\ntest product::tests::sku_rules ... ok\ntest catalog::tests::unknown_sku_is_not_found ... ok\ntest catalog::tests::totals_lines ... ok\ntest money::tests::arithmetic_reports_overflow ... ok\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n   Doc-tests shop_core\ntest crates/core/src/product.rs - product::Sku (line 8) ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -46,11 +48,13 @@
   "storage": [
    {
     "show": "$ cargo test -p shop-storage    # timings replaced by X.XXs",
+    "cmd": "cargo test -p shop-storage 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest memory_catalog_keeps_the_contract ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    },
    {
     "show": "$ cargo test -p shop-storage --features file    # timings replaced by X.XXs",
+    "cmd": "cargo test -p shop-storage --features file 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest memory_catalog_keeps_the_contract ... ok\ntest file_catalog_keeps_the_contract ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -58,6 +62,7 @@
   "gated": [
    {
     "show": "$ cargo build -p shop-api --example gated",
+    "cmd": "cargo build -p shop-api --example gated",
     "out": "error[E0432]: unresolved import `shop_storage::FileCatalog`\n  --> crates/api/examples/gated.rs:2:5\n   |\n 2 | use shop_storage::FileCatalog;\n   |     ^^^^^^^^^^^^^^-----------\n   |                   |\n   |                   no `FileCatalog` in the root\n   |\nnote: found an item that was configured out\n  --> crates/storage/src/lib.rs:12:15\n   |\n11 | #[cfg(feature = \"file\")]\n   |       ---------------- the item is gated behind the `file` feature\n12 | pub use file::FileCatalog;\n   |               ^^^^^^^^^^^\n\n",
     "exit": 101,
     "error": true
@@ -66,6 +71,7 @@
   "api": [
    {
     "show": "$ cargo test -p shop-api    # timings replaced by X.XXs",
+    "cmd": "cargo test -p shop-api 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "test tests::errors_become_statuses ... ok\ntest tests::list_is_in_sku_order ... ok\ntest tests::put_then_get ... ok\ntest tests::total_prices_an_order ... ok\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -73,16 +79,19 @@
   "cli": [
    {
     "show": "$ printf 'PUT TEA 450 Green tea, 100 g\\nPUT MUG 1200 Enamel mug\\nLIST\\nTOTAL TEA:2 MUG\\n' | cargo run -q -p shop-cli",
+    "cmd": "printf 'PUT TEA 450 Green tea, 100 g\\nPUT MUG 1200 Enamel mug\\nLIST\\nTOTAL TEA:2 MUG\\n' | cargo run -q -p shop-cli",
     "out": "201 stored\n201 stored\n200 MUG 12.00 Enamel mug\nTEA 4.50 Green tea, 100 g\n200 21.00\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -p shop-cli -- GET TEA    # a new run, so the memory catalog is empty; then print the exit status",
+    "cmd": "cargo run -q -p shop-cli -- GET TEA; echo \"exit status $?\"",
     "out": "404 no product TEA\nexit status 1\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -p shop-cli -- --db shop.jsonl LIST    # then print the exit status",
+    "cmd": "cargo run -q -p shop-cli -- --db shop.jsonl LIST; echo \"exit status $?\"",
     "out": "shop: --db needs the `file` feature: cargo run -p shop-cli --features file\nexit status 2\n",
     "exit": 0
    }
@@ -90,21 +99,25 @@
   "cli-file": [
    {
     "show": "$ cargo run -q -p shop-cli --features file -- --db shop.jsonl PUT MUG 1200 Enamel mug",
+    "cmd": "cargo run -q -p shop-cli --features file -- --db shop.jsonl PUT MUG 1200 Enamel mug",
     "out": "201 stored\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -p shop-cli --features file -- --db shop.jsonl PUT TEA 450 Green tea, 100 g",
+    "cmd": "cargo run -q -p shop-cli --features file -- --db shop.jsonl PUT TEA 450 Green tea, 100 g",
     "out": "201 stored\n",
     "exit": 0
    },
    {
     "show": "$ cargo run -q -p shop-cli --features file -- --db shop.jsonl LIST",
+    "cmd": "cargo run -q -p shop-cli --features file -- --db shop.jsonl LIST",
     "out": "200 MUG 12.00 Enamel mug\nTEA 4.50 Green tea, 100 g\n",
     "exit": 0
    },
    {
     "show": "$ cat shop.jsonl",
+    "cmd": "cat shop.jsonl",
     "out": "{\"cents\":1200,\"name\":\"Enamel mug\",\"sku\":\"MUG\"}\n{\"cents\":450,\"name\":\"Green tea, 100 g\",\"sku\":\"TEA\"}\n",
     "exit": 0
    }
@@ -112,16 +125,19 @@
   "tree": [
    {
     "show": "$ cargo tree --workspace",
+    "cmd": "cargo tree --workspace",
     "out": "shop-api v0.1.0 (/home/you/shop/crates/api)\n└── shop-core v0.1.0 (/home/you/shop/crates/core)\n[dev-dependencies]\n└── shop-storage v0.1.0 (/home/you/shop/crates/storage)\n    └── shop-core v0.1.0 (/home/you/shop/crates/core)\n\nshop-cli v0.1.0 (/home/you/shop/crates/cli)\n├── shop-api v0.1.0 (/home/you/shop/crates/api) (*)\n├── shop-core v0.1.0 (/home/you/shop/crates/core)\n└── shop-storage v0.1.0 (/home/you/shop/crates/storage) (*)\n\nshop-core v0.1.0 (/home/you/shop/crates/core)\n\nshop-storage v0.1.0 (/home/you/shop/crates/storage) (*)\n",
     "exit": 0
    },
    {
     "show": "$ cargo tree --workspace --all-features",
+    "cmd": "cargo tree --workspace --all-features",
     "out": "shop-api v0.1.0 (/home/you/shop/crates/api)\n└── shop-core v0.1.0 (/home/you/shop/crates/core)\n[dev-dependencies]\n└── shop-storage v0.1.0 (/home/you/shop/crates/storage)\n    ├── serde_json v1.0.154\n    │   ├── itoa v1.0.18\n    │   ├── memchr v2.8.3\n    │   ├── serde_core v1.0.229\n    │   └── zmij v1.0.23\n    └── shop-core v0.1.0 (/home/you/shop/crates/core)\n\nshop-cli v0.1.0 (/home/you/shop/crates/cli)\n├── shop-api v0.1.0 (/home/you/shop/crates/api) (*)\n├── shop-core v0.1.0 (/home/you/shop/crates/core)\n└── shop-storage v0.1.0 (/home/you/shop/crates/storage) (*)\n\nshop-core v0.1.0 (/home/you/shop/crates/core)\n\nshop-storage v0.1.0 (/home/you/shop/crates/storage) (*)\n",
     "exit": 0
    },
    {
     "show": "$ cargo tree --workspace -i shop-core",
+    "cmd": "cargo tree --workspace -i shop-core",
     "out": "shop-core v0.1.0 (/home/you/shop/crates/core)\n├── shop-api v0.1.0 (/home/you/shop/crates/api)\n│   └── shop-cli v0.1.0 (/home/you/shop/crates/cli)\n├── shop-cli v0.1.0 (/home/you/shop/crates/cli)\n└── shop-storage v0.1.0 (/home/you/shop/crates/storage)\n    └── shop-cli v0.1.0 (/home/you/shop/crates/cli)\n    [dev-dependencies]\n    └── shop-api v0.1.0 (/home/you/shop/crates/api) (*)\n",
     "exit": 0
    }
@@ -129,6 +145,7 @@
   "lints": [
    {
     "show": "$ cargo clippy --workspace --all-targets --all-features",
+    "cmd": "cargo clippy --workspace --all-targets --all-features",
     "out": "",
     "exit": 0
    }
@@ -136,6 +153,7 @@
   "lints-unsafe": [
    {
     "show": "$ cargo build -p shop-api --example danger",
+    "cmd": "cargo build -p shop-api --example danger",
     "out": "error: usage of an `unsafe` block\n --> crates/api/examples/danger.rs:5:20\n  |\n5 |     println!(\"{}\", unsafe { *p });\n  |                    ^^^^^^^^^^^^^\n  |\n  = note: requested on the command line with `-F unsafe-code`\n",
     "exit": 101,
     "error": true
@@ -144,26 +162,31 @@
   "all": [
    {
     "show": "$ cargo test --workspace    # then count the passing tests",
+    "cmd": "cargo test --workspace 2>&1 | grep -c '^test .* ok$'",
     "out": "16\n",
     "exit": 0
    },
    {
     "show": "$ cargo test --workspace --all-features    # then count the passing tests",
+    "cmd": "cargo test --workspace --all-features 2>&1 | grep -c '^test .* ok$'",
     "out": "17\n",
     "exit": 0
    },
    {
     "show": "$ cargo build --workspace --locked",
+    "cmd": "cargo build --workspace --locked",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo fmt --check",
+    "cmd": "cargo fmt --check",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ grep -c \"^name = \" Cargo.lock    # packages in the lock file",
+    "cmd": "grep -c '^name = ' Cargo.lock",
     "out": "15\n",
     "exit": 0
    }
@@ -171,12 +194,14 @@
   "try": [
    {
     "show": "$ cargo build -p shop-core --features file",
+    "cmd": "cargo build -p shop-core --features file",
     "out": "error: the package 'shop-core' does not contain this feature: file\nhelp: packages with the missing feature: shop-storage, shop-cli\n",
     "exit": 101,
     "error": true
    },
    {
     "show": "$ cargo test -p shop-cli --features file    # timings replaced by X.XXs",
+    "cmd": "cargo test -p shop-cli --features file 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest a_failed_request_sets_the_exit_code ... ok\ntest a_script_runs_against_memory ... ok\ntest products_survive_between_runs ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -184,6 +209,7 @@
   "try-remove": [
    {
     "show": "$ cargo build --workspace --all-features",
+    "cmd": "cargo build --workspace --all-features",
     "out": "error[E0046]: not all trait items implemented, missing: `remove`\n  --> crates/storage/src/memory.rs:23:1\n   |\n23 | impl Catalog for MemoryCatalog {\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `remove` in implementation\n   |\n   = help: implement the missing item: `fn remove(&self, _: &Sku) -> Result<bool, shop_core::Error> { todo!() }`\n\nerror[E0046]: not all trait items implemented, missing: `remove`\n  --> crates/storage/src/file.rs:47:1\n   |\n47 | impl Catalog for FileCatalog {\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `remove` in implementation\n   |\n   = help: implement the missing item: `fn remove(&self, _: &Sku) -> Result<bool, shop_core::Error> { todo!() }`\n\n",
     "exit": 101,
     "error": true

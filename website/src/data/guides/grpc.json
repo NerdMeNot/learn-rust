@@ -28,6 +28,7 @@
   "protoc": [
    {
     "show": "$ protoc --version",
+    "cmd": "protoc --version",
     "out": "libprotoc 3.21.12\n",
     "exit": 0
    }
@@ -35,11 +36,13 @@
   "server-and-client": [
    {
     "show": "$ cargo run --bin server",
+    "cmd": "cargo run --bin server",
     "out": "gRPC server listening on 127.0.0.1:50051\n",
     "exit": null
    },
    {
     "show": "$ cargo run --bin client",
+    "cmd": "cargo run --bin client",
     "out": "server said: Hello, Ana!\nerror InvalidArgument: name is required\n",
     "exit": 0
    }
@@ -47,26 +50,31 @@
   "generated": [
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ ls target/debug/build/greeter-*/out/",
+    "cmd": "ls \"$CARGO_TARGET_DIR\"/debug/build/greeter-*/out/",
     "out": "greeter.rs\n",
     "exit": 0
    },
    {
     "show": "$ grep -B1 -A5 \"pub trait Greeter\" target/debug/build/greeter-*/out/greeter.rs",
+    "cmd": "grep -B1 -A5 \"pub trait Greeter\" \"$CARGO_TARGET_DIR\"/debug/build/greeter-*/out/greeter.rs",
     "out": "    #[async_trait]\n    pub trait Greeter: std::marker::Send + std::marker::Sync + 'static {\n        async fn say_hello(\n            &self,\n            request: tonic::Request<super::HelloRequest>,\n        ) -> std::result::Result<tonic::Response<super::HelloReply>, tonic::Status>;\n    }\n",
     "exit": 0
    },
    {
     "show": "$ grep -A3 \"pub async fn say_hello\" target/debug/build/greeter-*/out/greeter.rs",
+    "cmd": "grep -A3 \"pub async fn say_hello\" \"$CARGO_TARGET_DIR\"/debug/build/greeter-*/out/greeter.rs | head -4",
     "out": "        pub async fn say_hello(\n            &mut self,\n            request: impl tonic::IntoRequest<super::HelloRequest>,\n        ) -> std::result::Result<tonic::Response<super::HelloReply>, tonic::Status> {\n",
     "exit": 0
    },
    {
     "show": "$ grep -A2 \"pub async fn connect\" target/debug/build/greeter-*/out/greeter.rs",
+    "cmd": "grep -A2 \"pub async fn connect\" \"$CARGO_TARGET_DIR\"/debug/build/greeter-*/out/greeter.rs | head -3",
     "out": "        pub async fn connect<D>(dst: D) -> Result<Self, tonic::transport::Error>\n        where\n            D: TryInto<tonic::transport::Endpoint>,\n",
     "exit": 0
    }
@@ -74,6 +82,7 @@
   "no-async-trait": [
    {
     "show": "$ cargo build --bin server",
+    "cmd": "cargo build --bin server",
     "out": "error[E0195]: lifetime parameters or bounds on method `say_hello` do not match the trait declaration\n   --> src/bin/server.rs:8:23\n    |\n  8 |       async fn say_hello(\n    |                         ^ lifetimes do not match method in trait\n    |\n   ::: target/debug/build/greeter-97760507d170f78c/out/greeter.rs:136:9\n    |\n136 | /         async fn say_hello(\n137 | |             &self,\n138 | |             request: tonic::Request<super::HelloRequest>,\n139 | |         ) -> std::result::Result<tonic::Response<super::HelloReply>, tonic::Status>;\n    | |____________________________________________________________________________________- lifetimes in impl do not match this method in trait\n\n",
     "exit": 101,
     "error": true
@@ -82,22 +91,26 @@
   "no-protoc": [
    {
     "show": "$ # pretend protoc is not installed (the session puts it back afterwards)",
+    "cmd": "mv /usr/bin/protoc /usr/bin/protoc.off",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ touch proto/greeter.proto",
+    "cmd": "touch proto/greeter.proto",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "error: failed to run custom build command for `greeter v0.1.0 (/home/you/greeter)`\n\nCaused by:\n  process didn't exit successfully: `target/debug/build/greeter-d1dfd6f86395b19c/build-script-build` (exit status: 1)\n  --- stderr\n  Error: Custom { kind: NotFound, error: \"Could not find `protoc`. If `protoc` is installed, try setting the `PROTOC` environment variable to the path of the `protoc` binary. To install it on Debian, run `apt-get install protobuf-compiler`. It is also available at https://github.com/protocolbuffers/protobuf/releases  For more information: https://docs.rs/prost-build/#sourcing-protoc\" }\n",
     "exit": 101,
     "error": true
    },
    {
     "show": "$ # put protoc back, then check\n$ protoc --version",
+    "cmd": "mv /usr/bin/protoc.off /usr/bin/protoc && protoc --version",
     "out": "libprotoc 3.21.12\n",
     "exit": 0
    }
@@ -105,6 +118,7 @@
   "client-not-mut": [
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "error[E0596]: cannot borrow `client` as mutable, as it is not declared as mutable\n  --> src/bin/client.rs:6:9\n   |\n 6 |     let client = GreeterClient::connect(\"http://127.0.0.1:50051\").await?;\n   |         ^^^^^^ not mutable\n...\n 9 |     let reply = client.say_hello(ana).await?;\n   |                 ------ cannot borrow as mutable\n...\n13 |     match client.say_hello(nobody).await {\n   |           ------ cannot borrow as mutable\n   |\nhelp: consider changing this to be mutable\n   |\n 6 |     let mut client = GreeterClient::connect(\"http://127.0.0.1:50051\").await?;\n   |         +++\n\n",
     "exit": 101,
     "error": true
@@ -113,16 +127,19 @@
   "status-code": [
    {
     "show": "$ sed -i 's/invalid_argument/not_found/' src/bin/server.rs",
+    "cmd": "sed -i 's/invalid_argument/not_found/' src/bin/server.rs",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo run --bin server",
+    "cmd": "cargo run --bin server",
     "out": "gRPC server listening on 127.0.0.1:50051\n",
     "exit": null
    },
    {
     "show": "$ cargo run --bin client",
+    "cmd": "cargo run --bin client",
     "out": "server said: Hello, Ana!\nerror NotFound: name is required\n",
     "exit": 0
    }
@@ -130,36 +147,43 @@
   "interop": [
    {
     "show": "$ cargo run --bin server",
+    "cmd": "cargo run --bin server",
     "out": "gRPC server listening on 127.0.0.1:50051\n",
     "exit": null
    },
    {
     "show": "$ go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12",
+    "cmd": "out=$(go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2",
+    "cmd": "out=$(go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ PATH=\"$PATH:$(go env GOPATH)/bin\" protoc --go_out=. --go_opt=module=greeter --go_opt=Mproto/greeter.proto=greeter/pb --go-grpc_out=. --go-grpc_opt=module=greeter --go-grpc_opt=Mproto/greeter.proto=greeter/pb proto/greeter.proto",
+    "cmd": "PATH=\"$PATH:$(go env GOPATH)/bin\" protoc --go_out=. --go_opt=module=greeter --go_opt=Mproto/greeter.proto=greeter/pb --go-grpc_out=. --go-grpc_opt=module=greeter --go-grpc_opt=Mproto/greeter.proto=greeter/pb proto/greeter.proto",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ go mod tidy",
+    "cmd": "out=$(go mod tidy 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ go build -o bin/ ./client",
+    "cmd": "out=$(go build -o bin/ ./client 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ ./bin/client   # the Go client, calling the Rust server",
+    "cmd": "./bin/client",
     "out": "server said: Hello, Ana!\nerror InvalidArgument: name is required\n",
     "exit": 0
    }
@@ -167,36 +191,43 @@
   "go": [
    {
     "show": "$ go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12",
+    "cmd": "out=$(go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2",
+    "cmd": "out=$(go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ PATH=\"$PATH:$(go env GOPATH)/bin\" protoc --go_out=. --go_opt=module=greeter --go_opt=Mproto/greeter.proto=greeter/pb --go-grpc_out=. --go-grpc_opt=module=greeter --go-grpc_opt=Mproto/greeter.proto=greeter/pb proto/greeter.proto",
+    "cmd": "PATH=\"$PATH:$(go env GOPATH)/bin\" protoc --go_out=. --go_opt=module=greeter --go_opt=Mproto/greeter.proto=greeter/pb --go-grpc_out=. --go-grpc_opt=module=greeter --go-grpc_opt=Mproto/greeter.proto=greeter/pb proto/greeter.proto",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ go mod tidy",
+    "cmd": "out=$(go mod tidy 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ go build -o bin/ ./server ./client",
+    "cmd": "out=$(go build -o bin/ ./server ./client 2>&1) || { echo \"$out\"; exit 1; }",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ ./bin/server",
+    "cmd": "./bin/server",
     "out": "gRPC server listening on 127.0.0.1:50051\n",
     "exit": null
    },
    {
     "show": "$ ./bin/client",
+    "cmd": "./bin/client",
     "out": "server said: Hello, Ana!\nerror InvalidArgument: name is required\n",
     "exit": 0
    }
@@ -204,6 +235,7 @@
   "no-server": [
    {
     "show": "$ cargo run --bin client",
+    "cmd": "cargo run --bin client",
     "out": "Error: tonic::transport::Error(Transport, ConnectError(ConnectError(\"tcp connect error\", 127.0.0.1:50051, Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" })))\n",
     "exit": 1,
     "error": true

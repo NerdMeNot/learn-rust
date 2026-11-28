@@ -25,6 +25,7 @@
   "test": [
    {
     "show": "$ cargo test -- --test-threads=1    # only the group headers and the lines that name a test or a result; paths dropped, timings replaced by X.XXs",
+    "cmd": "cargo test -- --test-threads=1 2>&1 | grep -E '^(     Running|   Doc-tests)|^test |test result' | sed -E 's/ \\((\\/tmp\\/)?target[^)]*\\)//; s/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "     Running unittests src/lib.rs\ntest money::tests::adding_overflow_is_an_error ... ok\ntest money::tests::display_pads_the_fraction ... ok\ntest money::tests::parse_reaches_both_ends_of_i64 ... ok\ntest money::tests::parse_table ... ok\ntest money::tests::percent_rounds_negative_amounts_away_from_zero ... ok\ntest rounding::tests::half_away_from_zero_is_not_round_half_up ... ok\ntest rounding::tests::the_two_modes_differ_on_a_half ... ok\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n     Running tests/api.rs\ntest a_shopping_basket_adds_up ... ok\ntest display_and_parse_agree ... ok\ntest errors_say_what_went_wrong ... ok\ntest negative_halves_go_away_from_zero ... ok\ntest rounding_modes_differ_above_a_half_and_agree_below_it ... ok\ntest rounding_modes_differ_on_a_half ... ok\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n   Doc-tests tinymoney\ntest src/amount.rs - amount::Amount (line 7) ... ok\ntest src/currency.rs - currency::Currency (line 11) ... ok\ntest src/lib.rs - (line 6) ... ok\ntest src/money.rs - money::Money (line 10) ... ok\ntest src/money.rs - money::Money::checked_add (line 110) ... ok\ntest src/money.rs - money::Money::parse (line 49) ... ok\ntest src/money.rs - money::Money::percent (line 138) ... ok\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -32,6 +33,7 @@
   "run": [
    {
     "show": "$ cargo run -q -p consumer",
+    "cmd": "cargo run -q -p consumer",
     "out": "total: USD 24.99 ($2499)\n8% tax, drop the fraction: USD 1.99\n8% tax, round halves away from zero: USD 2.00\nrefused: cannot combine USD and EUR\nErr(TooManyDecimals { currency: Usd, max: 2 })\n",
     "exit": 0
    }
@@ -39,6 +41,7 @@
   "newtype": [
    {
     "show": "$ cargo build -p consumer",
+    "cmd": "cargo build -p consumer",
     "out": "error[E0423]: cannot initialize a tuple struct which contains private fields\n  --> consumer/src/main.rs:5:26\n   |\n 5 |     let fee = Money::new(Amount(250), Currency::Usd);\n   |                          ^^^^^^\n   |\n   = note: a struct named `Amount` exists in another namespace\nnote: constructor is not visible here due to private fields\n  --> src/amount.rs:14:19\n   |\n14 | pub struct Amount(i64);\n   |                   ^^^ private field\nhelp: you might have meant to use the `from_minor` associated function\n   |\n 5 |     let fee = Money::new(Amount::from_minor(250), Currency::Usd);\n   |                                ++++++++++++\n\n",
     "exit": 101,
     "error": true
@@ -47,11 +50,13 @@
   "doc": [
    {
     "show": "$ cargo doc --no-deps",
+    "cmd": "cargo doc --no-deps",
     "out": " Documenting tinymoney v0.1.0 (/home/you/tinymoney)\n\n   Generated /home/you/tinymoney/target/doc/tinymoney/index.html\n",
     "exit": 0
    },
    {
     "show": "$ grep -o \"This enum is marked as non-exhaustive\" target/doc/tinymoney/enum.Currency.html",
+    "cmd": "grep -o 'This enum is marked as non-exhaustive' target/doc/tinymoney/enum.Currency.html | head -1",
     "out": "This enum is marked as non-exhaustive\n",
     "exit": 0
    }
@@ -59,6 +64,7 @@
   "no-wildcard": [
    {
     "show": "$ cargo build -p consumer",
+    "cmd": "cargo build -p consumer",
     "out": "error[E0004]: non-exhaustive patterns: `_` not covered\n  --> consumer/src/main.rs:4:11\n   |\n 4 |     match currency {\n   |           ^^^^^^^^ pattern `_` not covered\n   |\nnote: `Currency` defined here\n  --> src/currency.rs:20:1\n   |\n20 | pub enum Currency {\n   | ^^^^^^^^^^^^^^^^^\n   = note: the matched value is of type `Currency`\n   = note: `Currency` is marked as non-exhaustive, so a wildcard `_` is necessary to match exhaustively\nhelp: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown\n   |\n 7 ~         Currency::Jpy => \"JPY \",\n 8 ~         _ => todo!(),\n",
     "exit": 101,
     "error": true
@@ -67,16 +73,19 @@
   "semver-add": [
    {
     "show": "$ diff -u before after    # src/currency.rs",
+    "cmd": "diff --label before --label after -u src/currency.rs new/currency.rs; true",
     "out": "--- before\n+++ after\n@@ -24,6 +24,8 @@\n     Eur,\n     /// Japanese yen.\n     Jpy,\n+    /// Pound sterling.\n+    Gbp,\n }\n \n impl Currency {\n@@ -33,16 +35,26 @@\n             Currency::Usd => \"USD\",\n             Currency::Eur => \"EUR\",\n             Currency::Jpy => \"JPY\",\n+            Currency::Gbp => \"GBP\",\n         }\n     }\n \n     /// How many decimal places the minor unit has: 2 for cents, 0 for yen.\n     pub fn decimals(self) -> u32 {\n         match self {\n-            Currency::Usd | Currency::Eur => 2,\n+            Currency::Usd | Currency::Eur | Currency::Gbp => 2,\n             Currency::Jpy => 0,\n         }\n     }\n+\n+    /// The usual symbol, or `None` where this crate has none to offer.\n+    pub fn symbol(self) -> Option<&'static str> {\n+        match self {\n+            Currency::Usd => Some(\"$\"),\n+            Currency::Gbp => Some(\"£\"),\n+            _ => None,\n+        }\n+    }\n }\n \n impl fmt::Display for Currency {\n@@ -59,6 +71,7 @@\n             \"USD\" => Ok(Currency::Usd),\n             \"EUR\" => Ok(Currency::Eur),\n             \"JPY\" => Ok(Currency::Jpy),\n+            \"GBP\" => Ok(Currency::Gbp),\n             other => Err(Error::UnknownCurrency(other.to_string())),\n         }\n     }\n",
     "exit": 0
    },
    {
     "show": "$ cp new/currency.rs src/currency.rs && cargo run -q -p consumer",
+    "cmd": "cp new/currency.rs src/currency.rs && cargo run -q -p consumer",
     "out": "total: USD 24.99 ($2499)\n8% tax, drop the fraction: USD 1.99\n8% tax, round halves away from zero: USD 2.00\nrefused: cannot combine USD and EUR\nErr(TooManyDecimals { currency: Usd, max: 2 })\n",
     "exit": 0
    },
    {
     "show": "$ cargo test    # the lines that name a result; timings replaced by X.XXs",
+    "cmd": "cargo test 2>&1 | grep 'test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'",
     "out": "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 0
    }
@@ -84,11 +93,13 @@
   "semver-enum": [
    {
     "show": "$ diff -u before after    # src/rounding.rs",
+    "cmd": "diff --label before --label after -u src/rounding.rs new/rounding.rs; true",
     "out": "--- before\n+++ after\n@@ -9,6 +9,8 @@\n     /// Round to the nearest minor unit; a half goes away from zero, so 0.5\n     /// becomes 1 and -0.5 becomes -1 (not 0), and 1.49 becomes 1.\n     HalfAwayFromZero,\n+    /// Round halves to the even neighbour.\n+    HalfEven,\n }\n \n impl Rounding {\n@@ -18,6 +20,14 @@\n         let remainder = n % d;\n         match self {\n             Rounding::TowardZero => quotient,\n+            Rounding::HalfEven => {\n+                let twice = remainder.abs() * 2;\n+                if twice > d || (twice == d && quotient % 2 != 0) {\n+                    quotient + remainder.signum()\n+                } else {\n+                    quotient\n+                }\n+            }\n             Rounding::HalfAwayFromZero => {\n                 if remainder.abs() * 2 >= d {\n                     quotient + remainder.signum()\n",
     "exit": 0
    },
    {
     "show": "$ cargo build -p consumer    # with the new rounding.rs",
+    "cmd": "cp new/rounding.rs src/rounding.rs && cargo build -p consumer",
     "out": "error[E0004]: non-exhaustive patterns: `Rounding::HalfEven` not covered\n  --> consumer/src/main.rs:14:11\n   |\n14 |     match rounding {\n   |           ^^^^^^^^ pattern `Rounding::HalfEven` not covered\n   |\nnote: `Rounding` defined here\n  --> src/rounding.rs:6:1\n   |\n 6 | pub enum Rounding {\n   | ^^^^^^^^^^^^^^^^^\n...\n13 |     HalfEven,\n   |     -------- not covered\n   = note: the matched value is of type `Rounding`\nhelp: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown\n   |\n16 ~         Rounding::HalfAwayFromZero => \"round halves away from zero\",\n17 ~         Rounding::HalfEven => todo!(),\n   |\n\nFor more information about this error, try `rustc --explain E0004`.\nerror: could not compile `consumer` (bin \"consumer\") due to 1 previous error\n",
     "exit": 101,
     "error": true
@@ -97,6 +108,7 @@
   "semver-rename": [
    {
     "show": "$ cargo build -p consumer    # after renaming checked_add to try_add in src/money.rs",
+    "cmd": "sed -i 's/pub fn checked_add/pub fn try_add/' src/money.rs && cargo build -p consumer",
     "out": "error[E0599]: no method named `checked_add` found for struct `Money` in the current scope\n  --> consumer/src/main.rs:23:23\n   |\n23 |     let total = price.checked_add(shipping)?;\n   |                       ^^^^^^^^^^^ method not found in `Money`\n\nFor more information about this error, try `rustc --explain E0599`.\nerror: could not compile `consumer` (bin \"consumer\") due to 1 previous error\n",
     "exit": 101,
     "error": true
@@ -105,27 +117,32 @@
   "semver-checks": [
    {
     "show": "$ cargo install cargo-semver-checks --locked --version 0.51.0    # needs network",
+    "cmd": "cargo install cargo-semver-checks --locked --version 0.51.0 2>&1 | grep -E '^ +Installed'",
     "out": "   Installed package `cargo-semver-checks v0.51.0` (executable `cargo-semver-checks`)\n",
     "exit": 0
    },
    {
     "show": "$ cp -r . /tmp/baseline    # keep a copy of 0.1.0 to compare against",
+    "cmd": "cp -r . /tmp/baseline",
     "out": "",
     "exit": 0
    },
    {
     "show": "$ cargo semver-checks --baseline-root /tmp/baseline    # with the Gbp variant and symbol(); timings replaced by [X.XXXs], the Building and Parsing lines left out",
+    "cmd": "cp new/currency.rs src/currency.rs && out=$(cargo semver-checks --baseline-root /tmp/baseline 2>&1); s=$?; echo \"$out\" | grep -vE '^ +(Building|Built|Parsing|Parsed) ' | sed -E 's/\\[ *[0-9]+\\.[0-9]+s\\]/[X.XXXs]/'; exit $s",
     "out": "    Checking tinymoney v0.1.0 -> v0.1.0 (no change; assume minor)\n     Checked [X.XXXs] 202 checks: 202 pass, 58 skip\n     Summary no semver update required\n    Finished [X.XXXs] tinymoney\n",
     "exit": 0
    },
    {
     "show": "$ cargo semver-checks --baseline-root /tmp/baseline    # with Rounding::HalfEven instead",
+    "cmd": "cp /tmp/baseline/src/currency.rs src/currency.rs && cp new/rounding.rs src/rounding.rs && out=$(cargo semver-checks --baseline-root /tmp/baseline 2>&1); s=$?; echo \"$out\" | grep -vE '^ +(Building|Built|Parsing|Parsed) ' | sed -E 's/\\[ *[0-9]+\\.[0-9]+s\\]/[X.XXXs]/'; exit $s",
     "out": "    Checking tinymoney v0.1.0 -> v0.1.0 (no change; assume minor)\n     Checked [X.XXXs] 202 checks: 201 pass, 1 fail, 0 warn, 58 skip\n\n--- failure enum_variant_added: enum variant added on exhaustive enum ---\n\nDescription:\nA publicly-visible enum without #[non_exhaustive] has a new variant.\n        ref: https://doc.rust-lang.org/cargo/reference/semver.html#enum-variant-new\n       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.51.0/src/lints/enum_variant_added.ron\n\nFailed in:\n  variant Rounding:HalfEven in /home/you/tinymoney/src/rounding.rs:13\n\n     Summary semver requires new major version: 1 major and 0 minor checks failed\n    Finished [X.XXXs] tinymoney\n",
     "exit": 100,
     "error": true
    },
    {
     "show": "$ cargo semver-checks --baseline-root /tmp/baseline    # with checked_add renamed to try_add",
+    "cmd": "cp /tmp/baseline/src/rounding.rs src/rounding.rs && sed -i 's/pub fn checked_add/pub fn try_add/' src/money.rs && out=$(cargo semver-checks --baseline-root /tmp/baseline 2>&1); s=$?; echo \"$out\" | grep -vE '^ +(Building|Built|Parsing|Parsed) ' | sed -E 's/\\[ *[0-9]+\\.[0-9]+s\\]/[X.XXXs]/'; exit $s",
     "out": "    Checking tinymoney v0.1.0 -> v0.1.0 (no change; assume minor)\n     Checked [X.XXXs] 202 checks: 201 pass, 1 fail, 0 warn, 58 skip\n\n--- failure inherent_method_missing: pub method removed or renamed ---\n\nDescription:\nA publicly-visible method or associated fn is no longer available under its prior name. It may have been renamed or removed entirely.\n        ref: https://doc.rust-lang.org/cargo/reference/semver.html#item-remove\n       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.51.0/src/lints/inherent_method_missing.ron\n\nFailed in:\n  Money::checked_add, previously in file /tmp/baseline/src/money.rs:118\n\n     Summary semver requires new major version: 1 major and 0 minor checks failed\n    Finished [X.XXXs] tinymoney\n",
     "exit": 100,
     "error": true
@@ -134,11 +151,13 @@
   "locked": [
    {
     "show": "$ cargo build --locked; echo \"exit status $?\"    # Cargo prints its Compiling and Finished lines; this page leaves them out",
+    "cmd": "cargo build --locked; echo \"exit status $?\"",
     "out": "exit status 0\n",
     "exit": 0
    },
    {
     "show": "$ cargo tree -p tinymoney --depth 2",
+    "cmd": "cargo tree -p tinymoney --depth 2",
     "out": "tinymoney v0.1.0 (/home/you/tinymoney)\n└── thiserror v2.0.21\n    └── thiserror-impl v2.0.21 (proc-macro)\n",
     "exit": 0
    }
@@ -146,6 +165,7 @@
   "try-docs": [
    {
     "show": "$ cargo build    # after deleting the doc comment above Amount::ZERO",
+    "cmd": "sed -i '/No money at all/d' src/amount.rs && cargo build",
     "out": "error: missing documentation for an associated constant\n  --> src/amount.rs:17:5\n   |\n17 |     pub const ZERO: Amount = Amount(0);\n   |     ^^^^^^^^^^^^^^^^^^^^^^\n   |\nnote: the lint level is defined here\n  --> src/lib.rs:16:9\n   |\n16 | #![deny(missing_docs)]\n   |         ^^^^^^^^^^^^\n\nerror: could not compile `tinymoney` (lib) due to 1 previous error\n",
     "exit": 101,
     "error": true
@@ -154,6 +174,7 @@
   "try-doctest": [
    {
     "show": "$ cargo test --doc -- --test-threads=1    # after changing \"USD 24.99\" to \"USD 25.00\" in src/lib.rs; only the lines about the result",
+    "cmd": "sed -i 's/\"USD 24.99\"/\"USD 25.00\"/' src/lib.rs && out=$(cargo test --doc -- --test-threads=1 2>&1); s=$?; echo \"$out\" | grep -E '^(test |failures:|---- |assertion| +left| +right)|test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'; exit $s",
     "out": "test src/amount.rs - amount::Amount (line 7) ... ok\ntest src/currency.rs - currency::Currency (line 11) ... ok\ntest src/lib.rs - (line 6) ... FAILED\ntest src/money.rs - money::Money (line 10) ... ok\ntest src/money.rs - money::Money::checked_add (line 110) ... ok\ntest src/money.rs - money::Money::parse (line 49) ... ok\ntest src/money.rs - money::Money::percent (line 138) ... ok\nfailures:\n---- src/lib.rs - (line 6) stdout ----\nassertion `left == right` failed\n  left: \"USD 24.99\"\n right: \"USD 25.00\"\nfailures:\ntest result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in X.XXs\n",
     "exit": 101,
     "error": true
@@ -162,6 +183,7 @@
   "try-nonexhaustive": [
    {
     "show": "$ cargo build -p consumer    # after adding #[non_exhaustive] above Rounding",
+    "cmd": "sed -i 's/^pub enum Rounding/#[non_exhaustive]\\npub enum Rounding/' src/rounding.rs && cargo build -p consumer",
     "out": "error[E0004]: non-exhaustive patterns: `_` not covered\n  --> consumer/src/main.rs:14:11\n   |\n14 |     match rounding {\n   |           ^^^^^^^^ pattern `_` not covered\n   |\nnote: `Rounding` defined here\n  --> src/rounding.rs:7:1\n   |\n 7 | pub enum Rounding {\n   | ^^^^^^^^^^^^^^^^^\n   = note: the matched value is of type `Rounding`\n   = note: `Rounding` is marked as non-exhaustive, so a wildcard `_` is necessary to match exhaustively\nhelp: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown\n   |\n16 ~         Rounding::HalfAwayFromZero => \"round halves away from zero\",\n17 ~         _ => todo!(),\n   |\n\nFor more information about this error, try `rustc --explain E0004`.\nerror: could not compile `consumer` (bin \"consumer\") due to 1 previous error\n",
     "exit": 101,
     "error": true

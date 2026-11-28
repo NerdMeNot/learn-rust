@@ -23,6 +23,7 @@
   "run": [
    {
     "show": "$ cargo run",
+    "cmd": "cargo run",
     "out": "+---------+--------+\n| city    | total  |\n+---------+--------+\n| Delhi   | 400.25 |\n| Pune    | 255.5  |\n| Chennai | 99.0   |\n+---------+--------+\n+-------+--------+\n| city  | sales  |\n+-------+--------+\n| Delhi | 190.25 |\n| Pune  | 135.5  |\n+-------+--------+\n",
     "exit": 0
    }
@@ -30,16 +31,19 @@
   "tree": [
    {
     "show": "$ cargo tree --depth 1",
+    "cmd": "cargo tree --depth 1",
     "out": "sales-report v0.1.0 (/home/you/sales-report)\n├── datafusion v55.2.0\n└── tokio v1.54.1\n",
     "exit": 0
    },
    {
     "show": "$ cargo tree -i arrow --depth 0",
+    "cmd": "cargo tree -i arrow --depth 0",
     "out": "arrow v59.3.1\n",
     "exit": 0
    },
    {
     "show": "$ grep -c '^name = ' Cargo.lock",
+    "cmd": "grep -c '^name = ' Cargo.lock",
     "out": "286\n",
     "exit": 0
    }
@@ -47,11 +51,13 @@
   "plans": [
    {
     "show": "$ cargo run --example explain",
+    "cmd": "cargo run --example explain",
     "out": "-- as written (SQL)\nProjection: sales.city, sales.sales\n  Filter: sales.sales > Int64(200)\n    TableScan: sales\n-- as written (DataFrame)\nProjection: sales.city, sales.sales\n  Filter: sales.sales > Float64(200)\n    TableScan: sales\n-- optimized\nFilter: sales.sales > Float64(200)\n  TableScan: sales projection=[city, sales], partial_filters=[sales.sales > Float64(200)]\noptimized plans equal: true\n-- physical\nFilterExec: sales@1 > 200\n  DataSourceExec: file_groups={1 group: [[<temp dir>/sales_groups.parquet]]}, projection=[city, sales], file_type=parquet, predicate=sales@2 > 200, pruning_predicate=sales_null_count@1 != row_count@2 AND sales_max@0 > 200, required_guarantees=[]\n\nrows returned: 1\nDataSourceExec: row_groups_pruned_statistics = 3 total → 1 matched\n",
     "exit": 0
    },
    {
     "show": "$ cargo run --example explain -- 100 | tail -2",
+    "cmd": "cargo run --example explain -- 100 | tail -2",
     "out": "rows returned: 4\nDataSourceExec: row_groups_pruned_statistics = 3 total → 2 matched -> 2 fully matched\n",
     "exit": 0
    }
@@ -59,6 +65,7 @@
   "results": [
    {
     "show": "$ cargo run --example results",
+    "cmd": "cargo run --example results",
     "out": "column city has type Utf8\ncolumn month has type Int64\ncolumn sales has type Float64\nDelhi -> 400.25\nPune -> 255.50\nChennai -> 99.00\nSELECT * FROM sale\n  Error: Error during planning: table 'datafusion.public.sale' not found\nSELECT cty FROM sales\n  Error: Schema error: No field named cty. Did you mean 'sales.city'?\nValid fields are sales.city, sales.month, sales.sales.\nSELEC city FROM sales\n  Error: SQL error: ParserError(\"Expected: an SQL statement, found: SELEC at Line: 1, Column: 1\")\n",
     "exit": 0
    }
@@ -66,6 +73,7 @@
   "two-arrows": [
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "error[E0308]: mismatched types\n   --> src/main.rs:14:34\n    |\n 14 |     ctx.register_batch(\"months\", batch)?;\n    |         --------------           ^^^^^ expected `datafusion::arrow::array::RecordBatch`, found `arrow::array::RecordBatch`\n    |         |\n    |         arguments to this method are incorrect\n  ... (notes pointing into library source code trimmed)\n",
     "exit": 101,
     "error": true
@@ -74,6 +82,7 @@
   "main-with-arrow": [
    {
     "show": "$ cargo build",
+    "cmd": "cargo build",
     "out": "error[E0308]: mismatched types\n   --> src/main.rs:28:74\n    |\n 28 |     let mut writer = ArrowWriter::try_new(std::fs::File::create(&path)?, schema, None)?;\n    |                      --------------------                                ^^^^^^ expected `datafusion::arrow::datatypes::Schema`, found `arrow::datatypes::Schema`\n    |                      |\n    |                      arguments to this function are incorrect\n  ... (notes pointing into library source code trimmed)\n\nerror[E0308]: mismatched types\n   --> src/main.rs:29:18\n    |\n 29 |     writer.write(&batch)?;\n    |            ----- ^^^^^^ expected `datafusion::arrow::array::RecordBatch`, found `arrow::array::RecordBatch`\n    |            |\n    |            arguments to this method are incorrect\n  ... (notes pointing into library source code trimmed)\n\nerror[E0277]: `?` couldn't convert the error to `DataFusionError`\n  --> src/main.rs:26:6\n   |\n17 |       let batch = RecordBatch::try_new(\n   |  _________________-\n18 | |         schema.clone(),\n19 | |         vec![\n20 | |             Arc::new(StringArray::from(vec![\n...  |\n25 | |         ],\n26 | |     )?;\n   | |     -^ the trait `std::convert::From<arrow::error::ArrowError>` is not implemented for `DataFusionError`\n   | |_____|\n   |       this can't be annotated with `?` because it has type `Result<_, arrow::error::ArrowError>`\n   |\n   = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait\n   = help: `DataFusionError` implements trait `std::convert::From<T>`:\n             std::convert::From<&Arc<DataFusionError>>\n             std::convert::From<Box<dyn std::error::Error + std::marker::Send + Sync>>\n             std::convert::From<BuilderError>\n             std::convert::From<datafusion::arrow::error::ArrowError>\n             std::convert::From<datafusion::logical_expr::sqlparser::parser::ParserError>\n             std::convert::From<datafusion::object_store::Error>\n             std::convert::From<datafusion::object_store::path::Error>\n             std::convert::From<datafusion::parquet::errors::ParquetError>\n           and 2 others\n\nSome errors have detailed explanations: E0277, E0308.\n",
     "exit": 101,
     "error": true
@@ -82,11 +91,13 @@
   "python": [
    {
     "show": "$ bash setup.sh   # needs network: fetches pip, then installs requirements.txt (the image has no pip)",
+    "cmd": "bash setup.sh",
     "out": "installed\n",
     "exit": 0
    },
    {
     "show": "$ python3 compare.py",
+    "cmd": "PYTHONPATH=/tmp/pylibs python3 compare.py",
     "out": "pandas     [('Delhi', 400.25), ('Pune', 255.5), ('Chennai', 99.0)]\npolars     [('Delhi', 400.25), ('Pune', 255.5), ('Chennai', 99.0)]\nduckdb     [('Delhi', 400.25), ('Pune', 255.5), ('Chennai', 99.0)]\ndatafusion [('Delhi', 400.25), ('Pune', 255.5), ('Chennai', 99.0)]\nall agree: True\nversions: pandas 3.1.0, polars 2.0.0, duckdb 2.0.0, pyarrow 26.0.0, datafusion 55.0.0\n",
     "exit": 0
    }

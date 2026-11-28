@@ -66,7 +66,9 @@ export function settle(committed: unknown, fresh: unknown): unknown {
     if (!steps) return fresh.map((v, i) => settle(committed[i], v))
     const pool = [...committed]
     return fresh.map(v => {
-      const at = pool.findIndex(c => c && typeof c === 'object' && (c as any).show === (v as any).show)
+      // The real command when the committed step recorded it; `show:` can stay the same when it changes.
+      const same = (c: any) => c && typeof c === 'object' && (c.cmd !== undefined ? c.cmd === (v as any).cmd : c.show === (v as any).show)
+      const at = pool.findIndex(same)
       return at < 0 ? v : settle(pool.splice(at, 1)[0], v)
     })
   }
