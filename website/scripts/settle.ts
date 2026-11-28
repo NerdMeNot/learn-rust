@@ -57,7 +57,19 @@ const OUTPUT_KEYS = new Set(['out', 'error', 'warnings'])
  * by noise (or the step is marked as varying). Walks objects and arrays in step.
  */
 export function settle(committed: unknown, fresh: unknown): unknown {
-  if (Array.isArray(fresh)) return Array.isArray(committed) ? fresh.map((v, i) => settle(committed[i], v)) : fresh
+  if (Array.isArray(fresh)) {
+    if (!Array.isArray(committed)) return fresh
+    // Session steps carry the command they ran (`show`): pair each with the committed step that ran
+    // the same command, not the one at the same position, so a step added or removed in the middle
+    // does not inherit a neighbour's output.
+    const steps = fresh.every(v => v && typeof v === 'object' && typeof (v as any).show === 'string')
+    if (!steps) return fresh.map((v, i) => settle(committed[i], v))
+    const pool = [...committed]
+    return fresh.map(v => {
+      const at = pool.findIndex(c => c && typeof c === 'object' && (c as any).show === (v as any).show)
+      return at < 0 ? v : settle(pool.splice(at, 1)[0], v)
+    })
+  }
   if (!fresh || typeof fresh !== 'object' || !committed || typeof committed !== 'object') return fresh
   const c = committed as Record<string, unknown>
   const f = fresh as Record<string, unknown>
