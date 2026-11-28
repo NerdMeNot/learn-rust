@@ -20,7 +20,9 @@ export const LANG: Record<Lang, { name: string; file: string; cmd: string; color
 }
 
 /** The command shown above an output, which depends on how the program was run. */
-export function commandFor(lang: Lang, mode?: Mode): string {
+export function commandFor(lang: Lang, mode?: Mode, code?: string): string {
+  // Kotlin with coroutines: the runner puts kotlinx.coroutines (kotlinc's lib/) on both classpaths.
+  if (lang === 'kotlin' && code?.includes('kotlinx.coroutines')) return '$ kotlinc -cp kotlinx-coroutines-core-jvm.jar Main.kt -include-runtime -d main.jar && java -cp main.jar:kotlinx-coroutines-core-jvm.jar MainKt'
   if (lang === 'go' && mode === 'race') return '$ go run -race main.go'
   if (lang === 'c' && mode === 'asan') return '$ gcc -fsanitize=address -g main.c -o main && ./main'
   if (lang === 'c' && mode === 'tsan') return '$ gcc -fsanitize=thread -g main.c -o main && ./main'

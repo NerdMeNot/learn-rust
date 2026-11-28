@@ -160,6 +160,10 @@ Go compiles racy code. Its race detector (`go run -race`) is a run-time tool: it
 Racy code compiles: the gotcha at the top hands an `ArrayList` or `List<T>` to a thread, and the docs say neither is safe to share ([Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html), [.NET](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.list-1)). Annotations such as `@ThreadSafe`, `@Immutable` and `@GuardedBy` record intent, and a checker can enforce it: Error Prone's [`@Immutable`](https://errorprone.info/bugpattern/Immutable) is a compile-time error for a class that is not deeply immutable. They are opt-in per class; `Send` and `Sync` are worked out for every type, the library's too.
 </ForLang>
 
+<ForLang only="kotlin">
+Coroutines do not change this. On `Dispatchers.Default` they run on a pool of JVM threads, so a coroutine can capture an `ArrayList` and mutate it from several threads with nothing to stop it at compile time.
+</ForLang>
+
 <ForLang only="java kotlin">
 Java does not treat a race as undefined behavior, but "defined" is not "correct". The memory model limits what a racy read may see (JLS [17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): an array cannot report a wrong length), yet [17.7](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.7) lets a non-volatile `long` be written as two 32-bit halves, so a read can see a value no thread wrote. `volatile` makes each access visible, not a read followed by a write atomic. Eight threads add one a million times to a plain `int` and a `volatile int`. It printed `true` twice on every run I made, but the counts behind it differ from run to run and nothing promises it:
 

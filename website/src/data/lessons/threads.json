@@ -271,6 +271,12 @@
    "lang": "python",
    "exit": 0
   },
+  "coroutines.kt": {
+   "code": "import kotlinx.coroutines.*\n\nfun main() = runBlocking {\n    // CPU work on the shared pool of threads, like spawn + join().\n    val sum = async(Dispatchers.Default) { (1L..10_000_000L).sum() }\n    println(\"sum = ${sum.await()}\")\n\n    // An exception in async waits for await(), like Err from join().\n    // supervisorScope keeps the failure from cancelling runBlocking too.\n    supervisorScope {\n        val bad = async(Dispatchers.Default) { error(\"worker failed\") }\n        try {\n            bad.await()\n        } catch (e: IllegalStateException) {\n            println(\"await() threw: ${e.message}\")\n        }\n    }\n\n    // cancel() is a request: the loop stops because it checks isActive.\n    var rounds = 0\n    val job = launch(Dispatchers.Default) {\n        while (isActive) rounds++\n    }\n    delay(50)\n    job.cancelAndJoin()\n    println(\"cancelled = ${job.isCancelled}, the loop ran: ${rounds > 0}\")\n}\n",
+   "out": "sum = 50000005000000\nawait() threw: worker failed\ncancelled = true, the loop ran: true\n",
+   "lang": "kotlin",
+   "exit": 0
+  },
   "executor.py": {
    "code": "from concurrent.futures import ThreadPoolExecutor\n\n\ndef parse(text):\n    return int(text)\n\n\nwith ThreadPoolExecutor() as pool:\n    good = pool.submit(parse, \"17\")\n    bad = pool.submit(parse, \"seventeen\")\n    print(\"good.result():\", good.result())\n    try:\n        bad.result()  # the worker's exception is raised here\n    except ValueError as e:\n        print(\"bad.result() raised ValueError:\", e)\n",
    "out": "good.result(): 17\nbad.result() raised ValueError: invalid literal for int() with base 10: 'seventeen'\n",
