@@ -125,7 +125,7 @@ export default defineConfig({
           items: ['crates-map', 'serde', 'tokio', 'rayon', 'rayon-tokio', 'axum', 'grpc', 'sqlx', 'clap', 'app-errors', 'tracing', 'testing', 'datafusion'].map(s => ({ slug: `build/${s}` })),
         },
         {
-          label: 'Rust with an assistant',
+          label: 'Rust with AI assistants',
           collapsed: true,
           items: docPages('assistant', ['review', 'checklist', 'guardrails', 'starter', 'briefing', 'learning', 'field-test']),
         },

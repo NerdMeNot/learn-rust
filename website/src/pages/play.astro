@@ -14,8 +14,9 @@
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
 import { getCollection } from 'astro:content'
 import CodePanel from '../components/lesson/CodePanel.astro'
-import { buildPool, dailyPicks, dayNumber, plainCode, OUTCOMES, PER_DAY, MAX_LINES, type Outcome } from '../lib/puzzles'
+import { buildPool, dailyPicks, dayNumber, plainCode, LEVELS, OUTCOMES, PER_DAY, MAX_LINES, type Outcome } from '../lib/puzzles'
 import { ERROR_NOTES } from '../lib/error-notes'
+import { PLAY_EXPLANATIONS } from '../lib/play-explanations'
 import { errorPage } from '../lib/errorIndex'
 import { inline, plain } from '../lib/md'
 import order from '../data/lessons.json'
@@ -25,27 +26,30 @@ import '../styles/play.css'
 const lessonJson = import.meta.glob<{ default: any }>('../data/lessons/*.json', { eager: true })
 const guideJson = import.meta.glob<{ default: any }>('../data/guides/*.json', { eager: true })
 const lessonRaw = import.meta.glob<string>('../../../lessons/*/lesson.mdx', { query: '?raw', import: 'default', eager: true })
+const playTopics = Object.values(import.meta.glob<string>('../../../guides/play-panics/topics.yaml', { query: '?raw', import: 'default', eager: true }))[0]
 
 const lessons = order.map(o => lessonJson[`../data/lessons/${o.id}.json`].default)
 const lessonMdx = Object.fromEntries(order.map(o => [o.id, lessonRaw[`../../../lessons/${o.dir}/lesson.mdx`]]))
 const guides = Object.keys(guideJson).filter(p => !p.endsWith('.runs.json')).sort().map(p => guideJson[p].default)
 const docs = (await getCollection('docs')).map(d => ({ id: d.id, title: d.data.title, body: d.body }))
 
-const { palette, puzzles } = await buildPool({ lessons, lessonMdx, guides, docs, notes: ERROR_NOTES, errorPage, inline, plain })
+const { palette, puzzles } = await buildPool({ lessons, lessonMdx, guides, docs, notes: ERROR_NOTES, errorPage, inline, plain, playTopics, explanations: PLAY_EXPLANATIONS })
 
 // What the pool holds, for the "About the puzzles" section.
 const count = (f: (p: (typeof puzzles)[number]) => boolean) => puzzles.filter(f).length
 const byOutcome = Object.fromEntries(OUTCOMES.map(o => [o, count(p => p.outcome === o)])) as Record<Outcome, number>
-const fromLessons = count(p => p.from.href.startsWith('/learn/'))
+const fromGame = count(p => p.from.kind === 'game')
+const fromLessons = count(p => p.from.href.startsWith('/learn/') && p.from.kind !== 'game')
 const fromCheckpoints = count(p => p.from.kind === 'checkpoint')
-const fromGuides = puzzles.length - fromLessons - fromCheckpoints
+const fromGuides = puzzles.length - fromLessons - fromCheckpoints - fromGame
 const rust = (versions as Record<string, string>).rust.match(/\d+\.\d+\.\d+/)?.[0]
 const edition = guides.map(g => g.files?.rust?.['Cargo.toml']?.match(/^edition\s*=\s*"(\d+)"/m)?.[1]).find(Boolean)
 
 // The page as built: the first program of the build day, for readers without JavaScript.
 const ids = Object.fromEntries(OUTCOMES.map(o => [o, puzzles.filter(p => p.outcome === o).map(p => p.id)])) as Record<Outcome, string[]>
 const today = dayNumber()
-const first = puzzles.find(p => p.id === dailyPicks(ids, today)[0])!
+const scores = Object.fromEntries(puzzles.map(p => [p.id, p.d]))
+const first = puzzles.find(p => p.id === dailyPicks(ids, today, scores)[0])!
 
 // The pool for the script. `<` is escaped so no text in it can end the <script> element.
 const json = JSON.stringify({ palette, puzzles }).replace(/</g, '\\u003c')
@@ -67,7 +71,7 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
     </div>
     <div class="lr-play-stage" data-stage>
       <div class="lr-play-static">
-        <div class="lr-play-q"><span>Question 1 of {PER_DAY}</span></div>
+        <div class="lr-play-q"><span>Question 1 of {PER_DAY}</span><span class="lr-play-level" data-level="0">{LEVELS[0]}</span></div>
         <CodePanel lang="rust" code={plainCode(first.hl)} file={first.file} />
         <p class="lr-play-nojs">This game needs JavaScript: your answer is checked in your browser. Without it, here is a program to think about. Does it compile and run, refuse to compile, or compile and then panic? The answer is on <a href={first.from.href}>{first.from.title}</a>.</p>
       </div>
@@ -78,8 +82,8 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
   </section>
 
   <h2 id="about">About the puzzles</h2>
-  <p>Every program here is one the site already shows, and every result is from the site's own runs with Rust {rust}{edition && <> (edition {edition})</>}: the compiler errors are the real output of <code>cargo build</code>, and the program output is what the program printed. Nothing is written by hand for the game. There are {puzzles.length} programs: {byOutcome.compiles} compile and run, {byOutcome.fails} do not compile and {byOutcome.panics} compile and then panic. {fromLessons} come from <a href="/#lessons">the lessons</a> (their gotchas, examples and questions), {fromCheckpoints} from <a href="/checkpoints/ownership/">the checkpoints</a>{fromGuides > 0 && <> and {fromGuides} from the guides</>}.</p>
-  <p>A program is a puzzle when it stands on its own: one file with a <code>main</code>, the standard library only, a normal debug build, at most {MAX_LINES} lines, and output that is the same every run. Comments that say what happens are left out, or the program is. Every day has at least one of each outcome. After each answer, "Learn why" opens the page the program comes from, and the error code opens its page in <a href="/errors/">Reading compiler errors</a>.</p>
+  <p>Every result here is from the site's own runs with Rust {rust}{edition && <> (edition {edition})</>}: the compiler errors are the real output of <code>cargo build</code>, and the program output is what the program printed. No output is written by hand. There are {puzzles.length} programs: {byOutcome.compiles} compile and run, {byOutcome.fails} do not compile and {byOutcome.panics} compile and then panic. {fromLessons} come from <a href="/#lessons">the lessons</a> (their gotchas, examples and questions), {fromCheckpoints} from <a href="/checkpoints/ownership/">the checkpoints</a>{fromGuides > 0 && <> and {fromGuides} from the guides</>}{fromGame > 0 && <>; {fromGame} more were written for the game, run the same way, and each of them compiles and then panics</>}.</p>
+  <p>A program is a puzzle when it stands on its own: one file with a <code>main</code>, the standard library only, a normal debug build, at most {MAX_LINES} lines, and output that is the same every run. Comments that say what happens are left out, or the program is. Every day has at least one of each outcome, and the five are asked easiest first. How hard a program is is estimated from the program and its result (its length, the kind of error, whether other languages run the same code), not measured from how players do. After each answer, "Learn why" opens the page the program comes from (for a program written for the game, the lesson that explains what happened), and the error code opens its page in <a href="/errors/">Reading compiler errors</a>.</p>
   <p>Your answers, score and streak are kept only in this browser (in <code>localStorage</code>, under <code>lr:play</code>). The game sends none of them anywhere. A new set starts at midnight UTC.</p>
 
   <script type="application/json" id="lr-play-pool" set:html={json} />
@@ -87,7 +91,8 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
 
 <script>
   import { colourRustError, escHtml as esc } from '../lib/rustError'
-  import { dailyPicks, dayNumber, nextDayAt, plainCode, OUTCOMES, PER_DAY, type Outcome, type Pool, type Puzzle } from '../lib/puzzles'
+  import { dailyPicks, dayNumber, nextDayAt, plainCode, LEVELS, OUTCOMES, PER_DAY, type Outcome, type Pool, type Puzzle } from '../lib/puzzles'
+  import { LANG, OTHERS } from '../lib/langs'
 
   const root = document.getElementById('play')!
   const stage = root.querySelector<HTMLElement>('[data-game]')!
@@ -97,6 +102,7 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
   const pool: Pool = JSON.parse(document.getElementById('lr-play-pool')!.textContent!)
   const byId = new Map(pool.puzzles.map(p => [p.id, p]))
   const ids = Object.fromEntries(OUTCOMES.map(o => [o, pool.puzzles.filter(p => p.outcome === o).map(p => p.id)])) as Record<Outcome, string[]>
+  const scores = Object.fromEntries(pool.puzzles.map(p => [p.id, p.d]))
 
   // ---------------------------------------------------------------- saved state
   // { days: { "<n>": { ids, a: answers, r: 1 right / 0 wrong } } }. Only in this browser.
@@ -116,6 +122,18 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
   const SAYS: Record<Outcome, string> = { compiles: 'It compiles and runs.', fails: "It won't compile.", panics: 'It compiles, then panics.' }
   const CHIP: Record<Outcome, [string, string]> = { compiles: ['ok', '✓ compiles and runs'], fails: ['bad', "✗ won't compile"], panics: ['warn', '! panics at runtime'] }
   const ORDER: Outcome[] = ['compiles', 'fails', 'panics']
+  // After an answer, one line on the pair: what was picked against what really happened.
+  // Each line is true of every program with that result, whatever the program.
+  const CONTRAST: Record<Outcome, Partial<Record<Outcome, string>>> = {
+    compiles: { fails: 'It looked fine, but Rust checks this before the program ever runs.', panics: 'It compiles, but the check that stops it happens while it runs.' },
+    fails: { compiles: 'Rust accepted it: nothing here breaks a rule the compiler checks.', panics: 'The compiler accepts it: the trouble only shows up while it runs.' },
+    panics: { compiles: 'Nothing it does while it runs trips a check, so it runs to the end.', fails: 'It never gets to run: the compiler rejects it first.' },
+  }
+  const RIGHT: Record<Outcome, string> = {
+    compiles: 'It breaks no rule, and nothing goes wrong while it runs.',
+    fails: 'The compiler stops it before it can run.',
+    panics: 'It builds, then a check stops it while it runs.',
+  }
 
   // ---------------------------------------------------------------- rendering
   // The code panel uses the markup Expressive Code gives the lessons' panels, so the site's
@@ -152,17 +170,30 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
       <div class="lr-code" data-code>${codeHtml(p)}</div>
     </div>`
 
-  function resultHtml(p: Puzzle, picked: Outcome) {
+  // The reveal: the verdict and the why first, then the Next button, then the longer parts
+  // (the compiler's error, what the reader's language does, the fix) in <details>, so on a
+  // phone the button stays near the top. On a wide screen the error starts open.
+  function resultHtml(p: Puzzle, picked: Outcome, next: string) {
     const right = picked === p.outcome
-    const code = p.code ? `<a href="${p.errorPage ?? `/errors/#${p.code}`}">${p.code}</a>` : ''
-    const real = p.outcome === 'fails'
-      ? `<div class="lr-term not-content"><div class="lr-term-head"><span>${esc(p.cmd)}</span>${p.code ? `<a href="${p.errorPage ?? `/errors/#${p.code}`}">What is ${p.code}?</a>` : ''}</div><pre>${colourRustError(p.text)}</pre></div>`
-      : ''
+    const errHref = p.errorPage ?? `/errors/#${p.code}`
+    const code = p.code ? `<a href="${errHref}">${p.code}</a>` : ''
+    const wide = matchMedia('(min-width: 50rem)').matches
+    const more: string[] = []
+    if (p.outcome === 'fails') more.push(`<details class="lr-play-more"${wide ? ' open' : ''}><summary>The compiler's error${p.code ? ` (${p.code})` : ''}</summary>
+      <div class="lr-term not-content"><div class="lr-term-head"><span>${esc(p.cmd)}</span>${p.code ? `<a href="${errHref}">What is ${p.code}?</a>` : ''}</div><pre>${colourRustError(p.text)}</pre></div></details>`)
+    // Every language's text is in the page; the site's "coming from" choice shows one (see Head.astro).
+    for (const k of OTHERS) if (p.langs?.[k]) more.push(`<details class="lr-play-more" data-for="${k}"><summary>What happens in ${esc(LANG[k].name)}</summary><p>${p.langs[k]}</p></details>`)
+    if (p.fix) more.push(`<details class="lr-play-more"><summary>See the fix</summary>
+      <div class="lr-out lr-play-fixcode"><span class="lr-cmd">${esc(p.fix.file ?? 'src/main.rs')}, fixed</span><pre>${esc(p.fix.code)}</pre></div>
+      ${p.fix.out != null ? `<div class="lr-out"><span class="lr-cmd">${esc(p.fix.cmd ?? '$ cargo run')}</span><pre>${esc(p.fix.out)}</pre></div>` : ''}</details>`)
+    else if (p.usually) more.push(`<details class="lr-play-more"><summary>The usual fix</summary><p>${p.usually}</p></details>`)
     return `
-      <p class="lr-play-verdict ${right ? 'ok' : 'bad'}" tabindex="-1" data-verdict><b>${right ? '✓ Right.' : '✗ Not this time.'}</b> ${SAYS[p.outcome]}</p>
-      ${real}
+      <p class="lr-play-verdict ${right ? 'ok' : 'bad'}" tabindex="-1" data-verdict><b>${right ? '✓ Right.' : '✗ Not this time.'}</b> ${SAYS[p.outcome]}
+        <span class="lr-play-contrast">${right ? RIGHT[p.outcome] : CONTRAST[picked][p.outcome]}</span></p>
       ${p.why ? `<p class="lr-play-why">${p.why}</p>` : ''}
-      <p class="lr-play-links"><a href="${p.from.href}">Learn why: ${esc(p.from.title)}</a>${code ? ` · ${code}` : ''}</p>`
+      <div class="lr-play-next"><button type="button" class="lr-play-go" data-next>${next}</button>
+        <span class="lr-play-links"><a href="${p.from.href}">Learn why: ${esc(p.from.title)}</a>${code ? ` · ${code}` : ''}</span></div>
+      ${more.length ? `<div class="lr-play-mores">${more.join('')}</div>` : ''}`
   }
   /** The real output under the code, as a lesson panel shows it. */
   const outHtml = (p: Puzzle) => `<div class="lr-out"><span class="lr-cmd">${esc(p.cmd)}</span><pre>${esc(p.text)}</pre></div>`
@@ -196,7 +227,7 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
       if (p.outcome !== 'fails') panel.insertAdjacentHTML('beforeend', outHtml(p))
       const { next, go } = onAnswer(picked, right)
       const result = stage.querySelector<HTMLElement>('[data-result]')!
-      result.innerHTML = resultHtml(p, picked) + `<p class="lr-play-next"><button type="button" class="lr-play-go" data-next>${next}</button></p>`
+      result.innerHTML = resultHtml(p, picked, next)
       live.textContent = `${right ? 'Right.' : 'Not this time.'} ${SAYS[p.outcome]}${p.code ? ` Error ${p.code}.` : ''}`
       const nextBtn = result.querySelector<HTMLButtonElement>('[data-next]')!
       nextBtn.addEventListener('click', go)
@@ -237,11 +268,11 @@ const description = 'A daily Rust puzzle: five short programs from real runs. Do
     const s = load()
     let day = s.days[n]
     // A day started before the pool changed keeps its programs, if they are all still here.
-    if (!day || !day.ids.every(id => byId.has(id))) day = { ids: dailyPicks(ids, n), a: [], r: [] }
+    if (!day || !day.ids.every(id => byId.has(id))) day = { ids: dailyPicks(ids, n, scores), a: [], r: [] }
     const at = day.r.length
     if (at >= PER_DAY) return summary(n, day, s)
     const p = byId.get(day.ids[at])!
-    ask(p, `${pips(day.r, at)}<span>Question ${at + 1} of ${PER_DAY}</span>`, (picked, right) => {
+    ask(p, `${pips(day.r, at)}<span>Question ${at + 1} of ${PER_DAY}</span><span class="lr-play-level" data-level="${at}">${LEVELS[at]}</span>`, (picked, right) => {
       day.a.push(picked)
       day.r.push(right ? 1 : 0)
       const pip = stage.querySelectorAll('.lr-play-pips li')[at]
