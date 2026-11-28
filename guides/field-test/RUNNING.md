@@ -5,7 +5,9 @@ fixed harness. The page /assistant/field-test/ reports the results.
 
 ```
 tasks/NN-name/
-  prompt.md        what the assistant is sent, verbatim
+  prompt.md        what the assistant is sent, verbatim (round one)
+  prompt-everyday.md  the same request as a developer usually types it (round two)
+  everyday-notes.md   hidden tests only the full prompt decides (round two scoring)
   tests/*.rs       the hidden tests (never shown to the assistant)
   reference.rs     a solution written with the tests: proves the tests are fair
 harness/           the Cargo project every answer is built in (edition 2024, tokio pinned)
@@ -90,6 +92,34 @@ alone and verbatim, with no tools; say exactly how in META.md.
 
 Steps 1-9, with the tool's own interface. Nothing in the harness or the tasks changes: the new
 folder under `answers/` and the regenerated guide.yaml are the whole change.
+
+## Round two: everyday prompts
+
+Round one's prompts spell out the rules and most edge cases. Round two asks for the same ten
+libraries the way a developer usually asks in a hurry, and runs the replies against the same
+hidden tests in the same harness.
+
+- **The prompt** is `tasks/NN-name/prompt-everyday.md`. It keeps everything the hidden tests
+  need to compile, verbatim from prompt.md (the types, their derives, the function signatures
+  and the trait impls the tests use), the environment line (edition, std only, or the Tokio
+  dependency) and a one-line goal. It drops the spelled-out rules, the edge cases and the
+  examples, except where a few words are the goal itself ("`…` included", "at most `limit` at
+  a time", "`back(0)` is the latest").
+- **The folder** is `answers/<tool>-everyday/`, with the same layout and META.md as round one;
+  the META.md names the prompt file. Everything in "Running one tool" applies, with
+  prompt-everyday.md in place of prompt.md. For Claude models:
+  `bash run-claude.sh <model-id> everyday`.
+- **Fairness.** A competent developer reading the everyday prompt should still handle what the
+  hidden tests check: no panics on bad input, Unicode text, overflow, a limit that holds. Some
+  tests, though, check a choice only the full prompt made (a tie-break, an error versus an
+  override, the rounding of halves). Each task's `everyday-notes.md` lists those tests, written
+  before any everyday run, and says which close calls were kept as normal expectations.
+- **Scoring.** Every round-two answer is scored twice, from the same test step: on all 182
+  hidden tests, and on the 139 not listed in any `everyday-notes.md`. Both numbers are
+  reported. A failure in a listed test is not counted as a mistake in the second number; a
+  failure in an unlisted test is. The lint and marker steps are scored as in round one.
+- **Comparison.** Each model's round-two answers are compared with its own round-one answers,
+  task by task. Both are a sample of one.
 
 ## What each answer is run through
 

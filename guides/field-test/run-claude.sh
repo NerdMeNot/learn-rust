@@ -1,28 +1,35 @@
 #!/usr/bin/env bash
 # Runs one Claude model on every task, following RUNNING.md, with Claude Code's print mode.
 #
-#   bash run-claude.sh <model-id>        e.g. bash run-claude.sh claude-sonnet-5-5
+#   bash run-claude.sh <model-id>              e.g. bash run-claude.sh claude-sonnet-5-5
+#   bash run-claude.sh <model-id> everyday     round two: prompt-everyday.md, into answers/<model-id>-everyday/
 #
 # Each task gets a fresh session, started in an empty directory outside any project (no
 # CLAUDE.md, no memory), with no built-in tools (--tools ""), no MCP servers
 # (--strict-mcp-config with none given) and no skills or slash commands. The prompt is the task's
-# prompt.md, verbatim. The session's full record (stream-json, which lists the tools and MCP
-# servers it had: both empty) is kept in sessions/; the reply's text goes to raw/NN-name.md as
+# prompt.md (or prompt-<variant>.md), verbatim. The session's full record (stream-json, which
+# lists the tools and MCP servers it had: both empty) is kept in sessions/; the reply's text goes to raw/NN-name.md as
 # returned. A run that ends without a reply (an API or network error) is sent again, up to two
 # more times, and each re-send is logged in META.md. A reply, whatever it says, is final.
 set -euo pipefail
 model="$1"
+variant="${2:-}"
+prompt_file="prompt${variant:+-$variant}.md"
 here="$(cd "$(dirname "$0")" && pwd)"
-out="$here/answers/$model"
+out="$here/answers/$model${variant:+-$variant}"
+for dir in "$here"/tasks/*/; do
+  [ -f "$dir/$prompt_file" ] || { echo "missing $dir$prompt_file" >&2; exit 1; }
+done
 mkdir -p "$out/raw" "$out/sessions"
 empty="$(mktemp -d /tmp/field-test-empty.XXXXXX)"
 meta="$out/META.md"
 {
-  echo "# $model"
+  echo "# $model${variant:+-$variant}"
   echo
   echo "- Tool: Claude Code $(claude --version | head -1), print mode (\`claude -p\`)"
   echo "- Model requested: \`$model\` (each session's reported model is in sessions/NN-name.json)"
-  echo "- Command, from an empty temp directory: \`claude -p \"\$(cat tasks/NN-name/prompt.md)\" --model $model --tools \"\" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format stream-json --verbose\`"
+  echo "- Prompt file: tasks/NN-name/$prompt_file"
+  echo "- Command, from an empty temp directory: \`claude -p \"\$(cat tasks/NN-name/$prompt_file)\" --model $model --tools \"\" --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format stream-json --verbose\`"
   echo "- Default system prompt of Claude Code; no CLAUDE.md, AGENTS.md or memory in effect; no user-level CLAUDE.md exists on the machine"
   echo "- Settings not the default: none (default effort and thinking for the model)"
   echo "- Runs started: $(date -u +%Y-%m-%dT%H:%M:%SZ) (UTC)"
@@ -35,7 +42,7 @@ for dir in "$here"/tasks/*/; do
   task="$(basename "$dir")"
   for attempt in 1 2 3; do
     log="$empty/$task.jsonl"   # the full record holds local paths: kept out of the repo
-    (cd "$empty" && claude -p "$(cat "$dir/prompt.md")" --model "$model" --tools "" --strict-mcp-config \
+    (cd "$empty" && claude -p "$(cat "$dir/$prompt_file")" --model "$model" --tools "" --strict-mcp-config \
       --disable-slash-commands --no-session-persistence --output-format stream-json --verbose) > "$log" 2>"$out/sessions/$task.stderr" || true
     reply="$(python3 - "$log" <<'PY'
 import json, sys

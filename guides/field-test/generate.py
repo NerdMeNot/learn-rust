@@ -8,6 +8,9 @@ For every answers/<tool>/<NN-name>.rs that matches a task in tasks/, writes a se
 and the task's hidden tests in as tests/, and runs the checks as separate steps, each with
 `expect: any`: an answer that does not build, warns or fails tests is a result.
 
+A folder for round two (`answers/<tool>-everyday/`, replies to prompt-everyday.md) is just another
+tool folder: its sessions run the same hidden tests in the same harness.
+
 Run it after extract.py, then `bun run extract --only guide:field-test` in website/.
 The reference answers (answers/reference/) must be byte-for-byte the tasks' reference.rs.
 """
