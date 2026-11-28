@@ -43,7 +43,7 @@ for dir in "$here"/tasks/*/; do
   for attempt in 1 2 3; do
     log="$empty/$task.jsonl"   # the full record holds local paths: kept out of the repo
     (cd "$empty" && claude -p "$(cat "$dir/$prompt_file")" --model "$model" --tools "" --strict-mcp-config \
-      --disable-slash-commands --no-session-persistence --output-format stream-json --verbose) > "$log" 2>"$out/sessions/$task.stderr" || true
+      --disable-slash-commands --no-session-persistence --output-format stream-json --verbose < /dev/null) > "$log" 2>"$out/sessions/$task.stderr" || true
     reply="$(python3 - "$log" <<'PY'
 import json, sys
 text = None

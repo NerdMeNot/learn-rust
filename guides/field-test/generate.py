@@ -65,7 +65,7 @@ def session(tool, task):
 
 # Each lint the answers triggered: its group and default level, read from Clippy itself.
 GROUP_LINTS = ['expect-used', 'unwrap-used', 'clone-on-ref-ptr', 'collapsible-if', 'cast-possible-truncation',
-               'let-underscore-must-use']
+               'let-underscore-must-use', 'while-let-loop']
 GROUPS_CMD = (
     'help=$(clippy-driver -W help 2>&1); printf "%-27s %-12s %s\\n" lint group default; '
     f'for l in {" ".join(GROUP_LINTS)}; do '
