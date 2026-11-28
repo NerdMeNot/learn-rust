@@ -34,7 +34,7 @@ STEPS = [
      f'$ cargo clippy -- {REVIEW_FLAGS}    # run by harness/check.py; then counted', None),
     ('python3 check.py test',
      '$ cargo test    # run by harness/check.py: each hidden test on its own, with a 10-second limit; then counted', 600),
-    ('python3 check.py markers', '$ python3 check.py markers    # patterns counted in src/lib.rs, comments and strings removed', None),
+    ('python3 check.py markers', '$ python3 check.py markers    # patterns counted in src/lib.rs, outside #[cfg(test)], comments and strings removed', None),
 ]
 
 
@@ -60,6 +60,32 @@ def session(tool, task):
     return out
 
 
+# Each lint the answers triggered: its group and default level, read from Clippy itself.
+GROUP_LINTS = ['expect-used', 'unwrap-used', 'clone-on-ref-ptr', 'collapsible-if', 'cast-possible-truncation',
+               'let-underscore-must-use']
+GROUPS_CMD = (
+    'help=$(clippy-driver -W help 2>&1); printf "%-27s %-12s %s\\n" lint group default; '
+    f'for l in {" ".join(GROUP_LINTS)}; do '
+    'level=$(echo "$help" | awk -v n="clippy::$l" \'$1==n {print $2; exit}\'); '
+    'group=$(echo "$help" | awk -v n="clippy::$l" \'$1 ~ /^clippy::(restriction|suspicious|style|complexity|correctness|perf|pedantic|nursery|cargo)$/ '
+    '{ for (i=2;i<=NF;i++) { x=$i; gsub(",","",x); if (x==n) {print substr($1,9); exit} } }\'); '
+    'printf "%-27s %-12s %s\\n" "$l" "$group" "$level"; done')
+
+
+def excerpts():
+    """Sessions that print a range of lines from an answer, listed in excerpts.txt."""
+    out = []
+    for line in open(os.path.join(HERE, 'excerpts.txt')):
+        if not line.strip() or line.startswith('#'):
+            continue
+        tool, task, first, last = line.split()
+        out += [f'  excerpt--{tool}--{task}--{first}-{last}:', '    dir: harness', '    overlay:',
+                f'      src/lib.rs: answers/{tool}/{task}.rs', '    steps:',
+                f"      - cmd: sed -n '{first},{last}p' src/lib.rs",
+                f'        show: {q(f"$ sed -n {first},{last}p src/lib.rs    # lines {first}-{last} of answers/{tool}/{task}.rs")}']
+    return out
+
+
 def main():
     tasks = sorted(d for d in os.listdir(TASKS) if os.path.isdir(os.path.join(TASKS, d)))
     tools = sorted(d for d in os.listdir(ANSWERS) if os.path.isdir(os.path.join(ANSWERS, d)))
@@ -78,7 +104,13 @@ def main():
         '    steps:',
         '      - cmd: cargo --version',
         '      - cmd: cargo clippy --version',
+        '  groups:',
+        '    dir: harness',
+        '    steps:',
+        f'      - cmd: {q(GROUPS_CMD)}',
+        "        show: '$ clippy-driver -W help    # then, for each lint the answers triggered: its group and default level'",
     ]
+    lines += excerpts()
     for tool in tools:
         if not os.path.exists(os.path.join(ANSWERS, tool, 'META.md')):
             problems.append(f'answers/{tool}/META.md is missing (model, date, settings)')

@@ -20,6 +20,8 @@ answers/<tool>/
   META.md          model id, date, interface and settings
 extract.py         raw replies -> NN-name.rs, mechanically
 generate.py        writes guide.yaml: one session per answer file
+excerpts.txt       line ranges of answers the page prints (each a real `sed -n` session)
+run-claude.sh      steps 2-7 below for Claude models, with Claude Code's print mode
 guide.yaml         generated; do not edit by hand
 ```
 
@@ -101,7 +103,7 @@ Every session copies `harness/`, drops the answer in as `src/lib.rs` and the tas
 | 3 | `check.py clippy --guardrails` | Clippy with `lints.toml` appended to Cargo.toml, as `-D warnings`: the same count |
 | 4 | `check.py clippy --review` | Clippy's defaults plus the off-by-default lints in /assistant/review/'s table (`cast_possible_truncation`, `cast_sign_loss`, `or_fun_call`, `let_underscore_must_use`, `undocumented_unsafe_blocks`) |
 | 5 | `check.py test` | each hidden test run on its own with a 10-second limit: `ok`, `FAILED` (with its panic message) or `TIMEOUT`, then `passed: P of N` |
-| 6 | `check.py markers` | counts of `.clone()`, `.unwrap()`, `Rc`, `RefCell`, `Arc`, `'static`, `Box::leak`, `as` casts and others in the code, comments and string literals removed |
+| 6 | `check.py markers` | counts of `.clone()`, `.unwrap()`, `Rc`, `RefCell`, `Arc`, `'static`, `Box::leak`, `as` casts and others in the library code (comments, string literals and `#[cfg(test)]` modules removed), and how many unit tests of its own the answer includes |
 
 Notes on the harness:
 
@@ -149,4 +151,14 @@ All numbers come from the step output above; nothing is adjusted by hand.
 
 ## Changes after the first run
 
-None.
+- 2026-11-28, after the four Claude runs: `check.py markers` counted patterns in the whole
+  file, including the unit tests most answers add in a `#[cfg(test)]` module (31 of 40 did).
+  Nearly every `.unwrap()` and `'static` it found was in those tests, which the hidden tests do
+  not run and `cargo clippy --lib` does not lint. It now leaves `#[cfg(test)]` modules out and
+  reports how many tests they hold. The tasks, the hidden tests, the build, Clippy and test
+  steps did not change; every answer was run again through the same harness. The replies were
+  not regenerated.
+- 2026-11-28, for the page: generate.py also writes a `groups` session (each lint the answers
+  triggered, with its group and default level from `clippy-driver -W help`) and one `sed -n`
+  session per line range in excerpts.txt, so the page's code excerpts are printed by a run
+  rather than copied. Neither affects scoring.

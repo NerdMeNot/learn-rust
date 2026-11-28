@@ -125,14 +125,14 @@ export default defineConfig({
         {
           label: 'Rust with an assistant',
           collapsed: true,
-          items: docPages('assistant', ['review', 'guardrails', 'briefing', 'learning']),
+          items: docPages('assistant', ['review', 'checklist', 'guardrails', 'starter', 'briefing', 'learning', 'field-test']),
         },
         {
           label: 'Going further',
           collapsed: true,
           items: [...lessonLinks('further'), ...docPages('further', ['project-structure', 'testing-more', 'performance'])],
         },
-        { label: 'Projects', collapsed: true, items: docPages('projects', ['todo', 'money', 'notes-api', 'indexer', 'shop', 'assistant-review']) },
+        { label: 'Projects', collapsed: true, items: docPages('projects', ['todo', 'money', 'notes-api', 'indexer', 'shop', 'assistant-review', 'port-with-assistant']) },
         { label: 'Cheat sheets', collapsed: true, items: docPages('cheatsheets', ['syntax']) },
         { label: 'Rust for your language', collapsed: true, items: docPages('for', ['go', 'java', 'kotlin', 'csharp', 'python', 'typescript', 'c-cpp']) },
         { label: 'Use Rust from…', collapsed: true, items: docPages('interop', ['python', 'node', 'c-cpp', 'wasm']) },

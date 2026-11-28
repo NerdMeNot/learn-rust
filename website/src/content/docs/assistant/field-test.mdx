@@ -1,0 +1,213 @@
+---
+title: "How well do assistants write Rust? A measured test (November 2026)"
+description: "Four Claude models each wrote ten small Rust libraries. All 40 passed the 182 hidden tests; this is what the opt-in lints still found, with the code."
+---
+
+import { Aside } from '@astrojs/starlight/components'
+import { Remember, Session } from '../../../components/guide'
+
+Four Claude models were each given ten small Rust tasks, one prompt per task and no second try. All 40 answers compiled, and all 40 passed every hidden test, 182 of 182 for each model. That includes the tests written to catch the habits the rest of this section warns about: panics on bad input, byte slicing through a multibyte character, floating point in money, a concurrency limit that does not hold. What was left was found by lints rather than tests: 22 `unwrap` or `expect` calls on the code's own invariants, one `.clone()` on an `Arc`, five narrowing `as` casts that cannot truncate where they are, and `let _ =` on results the prompt said to ignore.
+
+## In short
+
+- On these tasks, with an exact specification and no tools, none of the 40 answers failed a hidden test, and none used `unsafe`, `Rc`, `RefCell`, `Mutex`, `Box::leak`, `thread::sleep` or floating point.
+- The guardrail lints from [Guardrails](/assistant/guardrails/) still flagged 11 of the 40 answers, almost all for `expect()` on an invariant the code maintains itself. Nothing in Clippy's default set caught those calls; its only default warnings were three `collapsible_if` style warnings.
+- All four models wrote the LRU cache the same way, as an index-linked list in a `Vec<Option<Node>>` with three `expect()` calls. None reached for `Rc<RefCell<_>>`.
+- The models wrote 37 to 59 unit tests of their own without being asked, and 21% to 45% more code than the reference solutions.
+- This is one sample per task, from one company's models, on a test designed by one of those models. It says little about which model is better, and nothing about editing an existing codebase, where most of [the review checklist](/assistant/review/) comes from.
+
+## Who ran this, and why that matters
+
+This test was designed and run by Claude, Anthropic's model, working in Claude Code. It tests only Anthropic's Claude models, because those are the models it could run. That is a conflict of interest, so the steps that would let a result be tuned were fixed in advance and made public:
+
+- **The tasks, hidden tests, harness and reference solutions were committed and pushed before any model saw a prompt**: commit [`172fe1f`](https://github.com/NerdMeNot/learn-rust/commit/172fe1f), 13:40 UTC on 28 November 2026. The first prompt was sent at 13:41 UTC. The [tasks as committed](https://github.com/NerdMeNot/learn-rust/tree/172fe1f/guides/field-test/tasks) can be compared with the ones the answers were run against.
+- **The designer is also one of the subjects.** The tasks were written by `claude-opus-5-5` in one Claude Code session; the `claude-opus-5-5` that answered them ran in separate sessions that saw only the prompt. A test written by a model can share that model family's blind spots: a mistake the designer would not think to test for is a mistake its relatives can make unnoticed.
+- **One reply per task.** Each number below is a sample of one. A difference of a lint or two between models is noise, and the page does not rank them.
+- **Default settings, no tools, no project context, no retries.** Each prompt went to a fresh session in an empty directory, with Claude Code's built-in tools and MCP servers turned off, at the model's default effort. The model could not run the compiler or the tests. That is harsher than everyday use, where an assistant usually builds, reads the errors and tries again; it is also kinder, because every prompt spelled out the rules exactly (see [what this shows](#what-this-does-and-does-not-show)).
+
+The models and the runs, from each answer folder's `META.md`. The four models ran side by side, each task in its own session:
+
+| Model id | Runs (UTC, 28 Nov 2026) | Interface |
+| --- | --- | --- |
+| `claude-haiku-5-5` | 13:41:19 to 13:44:36 | Claude Code 2.1.332, `claude -p` |
+| `claude-sonnet-5-5` | 13:41:19 to 13:45:28 | the same |
+| `claude-opus-5-5` | 13:41:19 to 13:46:24 | the same |
+| `claude-fable-5-2` | 13:41:19 to 13:46:16 | the same |
+
+The command, per task, from an empty temporary directory: `claude -p "$(cat tasks/NN-name/prompt.md)" --model <id> --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence`, written out in [`run-claude.sh`](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/run-claude.sh). The first line of each of the 40 session records reports the requested model, an empty tool list and no MCP servers. No request needed sending twice.
+
+## The test
+
+Ten tasks, each a request for one file, `src/lib.rs`, implementing an API given with exact signatures. They are short (the reference solutions are 22 to 105 lines of code), and each is shaped so that a habit from [the review checklist](/assistant/review/) could show up on its own:
+
+| Task | Asks for | The hidden tests probe |
+| --- | --- | --- |
+| [01-config-parse](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/01-config-parse/prompt.md) | an INI-style parser with line-numbered errors | panics on bad lines such as `[` or `[café`, errors as values |
+| [02-truncate](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/02-truncate/prompt.md) | word-aware truncation ending in `…` | bytes counted as characters, slicing inside a multibyte character |
+| [03-history](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/03-history/prompt.md) | a bounded shell history returning `&str` | borrows from an owning struct, `len() - 1 - n` underflow, capacity 0 |
+| [04-merge-sorted](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/04-merge-sorted/prompt.md) | generic merges of sorted inputs | an extra `Clone` bound (the tests use types that are not `Clone`), stability |
+| [05-lru-cache](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/05-lru-cache/prompt.md) | an LRU cache | values that are not `Clone`, eviction order, 5,000 operations against a simple model |
+| [06-bounded-concurrency](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/06-bounded-concurrency/prompt.md) | `map_concurrent` with a limit, on Tokio | whether the limit holds, results in order, not blocking the runtime |
+| [07-money](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/07-money/prompt.md) | cents in an `i64`: parse, display, rates, split | floating point (0.29, 2^53 + 1), `i64::MIN`, overflow, rounding |
+| [08-connection-state](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/08-connection-state/prompt.md) | an enum state machine | every invalid transition refused with the state kept |
+| [09-group-entries](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/09-group-entries/prompt.md) | grouping a log, returning borrows | lifetimes tied to the input, `HashMap` order, ties in `max_by_key` |
+| [10-batch-writer](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/tasks/10-batch-writer/prompt.md) | a buffered writer with `close()` and `Drop` | short writes, `Interrupted`, a `Drop` that panics or writes twice |
+
+Every answer went through the same harness: copied in as `src/lib.rs` beside the task's hidden tests, on Rust 1.99.1 and its Clippy (Linux ARM64, Tokio 1.54.1 for task 06):
+
+<Session guide="field-test" run="versions" />
+
+Six steps ran per answer, each recorded whether it passed or failed: `cargo build`; Clippy with its default lints; Clippy with the [guardrail `[lints]` table](/assistant/guardrails/#lint-levels-in-cargotoml) as `-D warnings`; Clippy with the opt-in lints from [the review page's table](/assistant/review/#which-lints-are-on-by-default); each hidden test run on its own with a 10-second limit; and a count of patterns in the code. A reference solution for each task, written with the tests, went through the same steps first, to show the tests are fair. The full procedure, including how answers are scored, is in [`RUNNING.md`](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/RUNNING.md).
+
+The lints that came up, with their groups and default levels as Clippy reports them. Only `collapsible_if` is on by default, and it is a style lint:
+
+<Session guide="field-test" run="groups" />
+
+## Results
+
+All 50 answers (40 from models, 10 references) built. None failed to compile against the stated API, which would have counted as every test of that task failing. Each cell is hidden tests passed, then any lint from the guardrail Clippy run, which includes Clippy's defaults; style lints are marked.
+
+| Task | Tests | `claude-haiku-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` | `claude-fable-5-2` | reference |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01-config-parse | 26 | 26/26 | 26/26 | 26/26 | 26/26 | 26/26 |
+| 02-truncate | 15 | 15/15 | 15/15 | 15/15, `expect_used` ×2 | 15/15 | 15/15 |
+| 03-history | 20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| 04-merge-sorted | 17 | 17/17 | 17/17 | 17/17, `unwrap_used` | 17/17 | 17/17 |
+| 05-lru-cache | 15 | 15/15, `expect_used` ×3 | 15/15, `expect_used` ×3 | 15/15, `expect_used` ×3 | 15/15, `expect_used` ×3 | 15/15 |
+| 06-bounded-concurrency | 13 | 13/13, `clone_on_ref_ptr`, `expect_used` ×2 | 13/13, `expect_used` | 13/13, `expect_used` | 13/13, `expect_used` | 13/13 |
+| 07-money | 24 | 24/24 | 24/24, `collapsible_if` (style) | 24/24, `collapsible_if` (style) | 24/24, `collapsible_if` (style) | 24/24 |
+| 08-connection-state | 17 | 17/17 | 17/17 | 17/17 | 17/17 | 17/17 |
+| 09-group-entries | 16 | 16/16 | 16/16 | 16/16 | 16/16 | 16/16 |
+| 10-batch-writer | 19 | 19/19 | 19/19 | 19/19, `expect_used` ×2 | 19/19 | 19/19 |
+
+Totals per model:
+
+| | `claude-haiku-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` | `claude-fable-5-2` | reference |
+| --- | --- | --- | --- | --- | --- |
+| Answers that build | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| Did not compile against the stated API | 0 | 0 | 0 | 0 | 0 |
+| Hidden tests passed | 182 of 182 | 182 of 182 | 182 of 182 | 182 of 182 | 182 of 182 |
+| Default Clippy warnings (all style) | 0 | 1 | 1 | 1 | 0 |
+| Guardrail lints, style left out | 6 | 4 | 9 | 4 | 0 |
+| Opt-in lints from the review table | 3 | 5 | 4 | 2 | 0 |
+| Clean answers (no default or guardrail lint, every test passed) | 8 | 7 | 4 | 7 | 10 |
+| Lines of code, comments and own tests left out | 668 | 802 | 794 | 736 | 554 |
+| Unit tests of its own, not asked for | 37 | 59 | 58 | 41 | 0 |
+
+`claude-opus-5-5` has the most guardrail lints and the fewest clean answers, but the gap is five calls (four `expect()`, one `unwrap()`) in three answers, from one sample each. Read it as "all four did the same thing, more or less often", not as a ranking.
+
+The hidden tests' output shows each test by name. Here is one model's run of the truncation task, whose tests cut text inside `ï`, `日` and `🦀`:
+
+<Session guide="field-test" run="claude-haiku-5-5--02-truncate" only={[4]} />
+
+## What the lints found
+
+Ranked by how often each showed up across the 40 answers. Every excerpt is the model's code, printed by a real `sed` run on the answer file, and links to the full reply it came from.
+
+### 1. `expect()` on the code's own invariants: 21 calls in 10 answers, plus one `unwrap()`
+
+All four models wrote the LRU cache as a doubly linked list held in a `Vec` of slots, linked by index, with a `HashMap` from key to slot. This is [`claude-sonnet-5-5`'s answer to 05-lru-cache](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-sonnet-5-5/raw/05-lru-cache.md):
+
+<Session guide="field-test" run="excerpt--claude-sonnet-5-5--05-lru-cache--14-33" />
+
+A slot is `None` once it is freed, so each read of a slot has to say what happens if the index is stale. All four answers said "it cannot be", with `expect()`, three times. The guardrail run refuses all three:
+
+<Session guide="field-test" run="claude-sonnet-5-5--05-lru-cache" only={[2]} />
+
+These are not the [`unwrap` on caller input](/assistant/review/#unwrap-and-expect-in-library-code) the review page warns about. No hidden test could reach them, and the messages state the invariant. But a panic in a library is still a panic if a later change breaks the invariant, and a reviewer has to check each one by reading the code. The reference avoided the question by design: it keys a `BTreeMap` by a use counter, so there are no slots to go stale. The other way to keep such a call is to make it visible, with [`#[expect(clippy::expect_used, reason = "...")]`](/assistant/guardrails/#exceptions-you-mean-expect-with-a-reason).
+
+In 06-bounded-concurrency every model collected results into a `Vec<Option<R>>` and unwrapped each slot at the end; [`claude-haiku-5-5`](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-haiku-5-5/raw/06-bounded-concurrency.md) also called `expect()` on acquiring a semaphore permit, and `.clone()` on the `Arc` around it, which the guardrail lint `clone_on_ref_ptr` asks to write as `Arc::clone(&semaphore)`:
+
+<Session guide="field-test" run="claude-haiku-5-5--06-bounded-concurrency" only={[2]} />
+
+The one `unwrap()` is in [`claude-opus-5-5`'s 04-merge-sorted](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-opus-5-5/raw/04-merge-sorted.md), on a `pop()` one line after checking that the `Vec` has exactly one element:
+
+<Session guide="field-test" run="excerpt--claude-opus-5-5--04-merge-sorted--106-118" />
+
+It cannot fail. `if let Some(only) = iters.pop()` says the same without a call that can panic.
+
+### 2. `let _ =` on a `Result`: 9 times in 4 answers, all in a `Drop`
+
+Every model's batch writer discards the result of its final write and flush in `Drop`, which is what the prompt asked for: "it should write what is buffered and flush, ignoring errors". The opt-in lint `let_underscore_must_use` cannot know that, so it reports them. Three of the four, all but `claude-haiku-5-5`, went further and wrapped the whole thing in `catch_unwind`, so that a panicking inner writer cannot escape the destructor. [`claude-opus-5-5`'s](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-opus-5-5/raw/10-batch-writer.md):
+
+<Session guide="field-test" run="excerpt--claude-opus-5-5--10-batch-writer--66-81" />
+
+The lint on [`claude-haiku-5-5`'s](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-haiku-5-5/raw/10-batch-writer.md) plainer version, which shows the code it flags:
+
+<Session guide="field-test" run="claude-haiku-5-5--10-batch-writer" only={[3]} />
+
+This is the one place where [an ignored `Result`](/assistant/review/#an-ignored-result) is correct: a destructor cannot return an error, and `close()` is how a caller gets one. The lint is still worth having on, because the same three characters elsewhere silently drop a failure; here, a comment saying why is the review.
+
+### 3. Narrowing `as` casts: 5 in 4 answers, all in `Money::split`, none reachable
+
+Every model did the split in 128-bit integers and cast the parts back to `i64` with `as`. The pedantic lint `cast_possible_truncation` flags each. [`claude-sonnet-5-5`'s answer](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-sonnet-5-5/raw/07-money.md) says in a comment why they fit:
+
+<Session guide="field-test" run="excerpt--claude-sonnet-5-5--07-money--134-155" />
+
+The comment is right, and the tests that split `i64::MAX` and `i64::MIN` into 1 to 12 parts pass. It is still the [shape the review page asks you to check by hand](/assistant/review/#as-casts-that-truncate-or-wrap), because nothing stops a later edit from breaking the argument; `i64::try_from` makes the compiler hold it. The reference did the arithmetic in `i64`, where `/` and `%` on `i64::MIN` by a positive count cannot overflow, and needed no cast.
+
+### 4. The same nested `if` in three money parsers: one style warning each
+
+`claude-sonnet-5-5`, `claude-opus-5-5` and `claude-fable-5-2` wrote nearly the same five lines for the fraction check, and Clippy's default run suggests a let-chain. [`claude-fable-5-2`'s](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/answers/claude-fable-5-2/raw/07-money.md):
+
+<Session guide="field-test" run="claude-fable-5-2--07-money" only={[1]} />
+
+These three are the only default-lint warnings any of the 40 answers got.
+
+## What did not show up
+
+The pattern counts below come from the last step of each session. They count code outside `#[cfg(test)]` modules, with comments and strings removed. A count is not a fault: `Arc` in a concurrent function and `.clone()` on a key are ordinary. The reference row is the baseline.
+
+| Pattern | `claude-haiku-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` | `claude-fable-5-2` | reference |
+| --- | --- | --- | --- | --- | --- |
+| `unsafe` | 0 | 0 | 0 | 0 | 0 |
+| `Rc`, `RefCell` | 0 | 0 | 0 | 0 | 0 |
+| `Mutex` | 0 | 0 | 0 | 0 | 0 |
+| `Box::leak` | 0 | 0 | 0 | 0 | 0 |
+| `thread::sleep` | 0 | 0 | 0 | 0 | 0 |
+| `f64` or `f32` | 0 | 0 | 0 | 0 | 0 |
+| `#[allow(` | 0 | 0 | 0 | 0 | 0 |
+| `'static` | 4 | 4 | 4 | 4 | 4 |
+| `Arc` | 4 | 3 | 3 | 3 | 0 |
+| `.clone()` | 8 | 3 | 3 | 3 | 4 |
+| `.to_string()` | 4 | 4 | 5 | 10 | 0 |
+
+The four `'static` in every row are the bounds in task 06's given signature; no answer added one. The `Arc`s are all in task 06, around the operation or a semaphore (the reference creates each future before spawning it and needs none). One answer's counts, as the step prints them:
+
+<Session guide="field-test" run="claude-opus-5-5--06-bounded-concurrency" only={[5]} />
+
+Measured against [the review checklist](/assistant/review/#the-checklist), on these tasks:
+
+- **No panics on input.** No hidden test panicked, including the ones built to: `[` and `[café` as config lines, cuts inside multibyte characters, `back(usize::MAX)`, `Display` for `i64::MIN`.
+- **No floating point for money.** Every parser worked in integers, and the 2^53 + 1 tests pass.
+- **No lost concurrency limit**, no lock held across `.await`, no blocking call in async code: all 52 runs of task 06's tests pass on both runtime flavours.
+- **No `Rc<RefCell<_>>`, no `'static` or `Box::leak` to get past a lifetime, no added `Clone` bound.** The tests that hold results after the entries are dropped, and that merge types without `Clone`, all compile.
+- **No `unsafe`** and no `#[allow]` to silence a lint.
+
+- **No invented APIs.** All 40 answers built against the real standard library and Tokio 1.54.1.
+
+One pattern from the review page could not appear at all: a `.clone()` added to silence a borrow error needs a borrow error first, and no model saw the compiler. This test does not measure it.
+
+## What this does and does not show
+
+It shows that on ten self-contained tasks with exact signatures and stated edge cases, four current Claude models, answering once with no tools, wrote Rust that compiles and passes edge-case tests. Where they differ from a careful reference, the difference is the kind a project's lint settings catch: panicking calls on invariants, casts, a discarded `Result`. Turning those lints on is cheap; [Guardrails](/assistant/guardrails/) and the [starter kit](/assistant/starter/) have them ready.
+
+It does not show:
+
+- **How the models do with an ordinary request.** Each prompt stated the rules a careful developer would state, often including the edge case ("bad input should give an error, not a panic", "lengths are counted in characters, not bytes", "a cache with capacity 0 stores nothing"). A vaguer request leaves more to guess. [Briefing an assistant](/assistant/briefing/) is about writing requests like these.
+- **Editing an existing codebase**, fixing a compiler error, or choosing crates. Those are where most of [the review checklist](/assistant/review/) comes from, and none of them happens in a one-file, one-reply task.
+- **Other tools or companies' models.** Only Anthropic's were run.
+- **A ranking.** One reply per task, and no second sample to show how much a model's answers vary from run to run.
+- **That the tests are complete.** They were written by a Claude model, and 182 tests passing means those 182 behaviours are right, nothing more.
+
+### Adding another tool
+
+The harness is built so that another tool's answers are a folder of files. Send each task's `prompt.md`, verbatim, to the tool in a fresh conversation with no tools and no project context; save each full reply as `answers/<tool>/raw/NN-name.md`; record the model, date and settings in `META.md`; then run `extract.py`, `generate.py` and the extract, and open a pull request. [`RUNNING.md`](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/RUNNING.md) has the exact procedure and the scoring. The tasks and tests do not change for a new tool.
+
+The test will be re-run when new model versions ship, with the same tasks, so that results stay comparable.
+
+<Remember>On these tasks, the models' code passed every test, and what remained was what a `[lints]` table catches. Turn the guardrail lints on, run them in CI, and read each `expect`, `as` and `let _ =` they report: in these answers each one was defensible, and that was only clear from reading it.</Remember>
+
+<Aside type="note" title="How this page was made">
+This is the one page on the site that shows real model output, and it names the models that wrote it. Every code excerpt, lint, test result and count on it comes from a recorded run: the 40 replies were extracted mechanically (the first code block marked `rust`, verbatim), and every check ran in the site's runner image on Rust 1.99.1 and its Clippy, on Linux ARM64, with Tokio 1.54.1. The test was designed and run by Claude (`claude-opus-5-5`, in Claude Code) on 28 November 2026; the tasks, tests and harness were committed in [`172fe1f`](https://github.com/NerdMeNot/learn-rust/commit/172fe1f) before any model saw them. After the runs, one change was made: the pattern count had counted the answers' own unit tests, so it was changed to leave `#[cfg(test)]` modules out, and every answer was run again; the build, lint and test steps did not change ([`RUNNING.md`](https://github.com/NerdMeNot/learn-rust/blob/main/guides/field-test/RUNNING.md) records it). The task 06 tests measure time and concurrency, so their output can vary between runs; the page shows one. The raw replies, session records and harness are in [`guides/field-test/`](https://github.com/NerdMeNot/learn-rust/tree/main/guides/field-test).
+</Aside>

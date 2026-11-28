@@ -31,7 +31,8 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSy
 import { join, relative } from 'node:path'
 import { settle } from './settle'
 
-const SKIP = new Set(['target', 'node_modules', '.DS_Store'])
+// sessions/: the field test's raw session records, kept in the repo as evidence, not shown on any page.
+const SKIP = new Set(['target', 'node_modules', '.DS_Store', 'sessions'])
 
 // Sorted: the order a directory lists its files in depends on the filesystem, and the order
 // goes into the cache key, so an unsorted walk gives macOS and Linux (CI) different keys.

@@ -194,3 +194,57 @@ sessions:
     overlay: { src/main.rs: unwrap-panic/src/main.rs }
     steps:
       - cmd: cargo clippy -- -W clippy::restriction 2>&1 | grep "implied by" | sort -u
+  # 'static and Box::leak to end a lifetime error.
+  static-error:
+    dir: rust
+    overlay: { src/main.rs: static-error/src/main.rs }
+    steps:
+      - cmd: cargo build
+        expect: fail
+  static-bound:
+    dir: rust
+    overlay: { src/main.rs: static-bound/src/main.rs }
+    steps:
+      - cmd: cargo build
+        expect: fail
+  static-leak:
+    dir: rust
+    overlay: { src/main.rs: static-leak/src/main.rs, src/heap.rs: static-leak/src/heap.rs }
+    steps:
+      - cmd: cargo clippy
+      - cmd: cargo run --release
+  static-fixed:
+    dir: rust
+    overlay: { src/main.rs: static-fixed/src/main.rs, src/heap.rs: static-fixed/src/heap.rs }
+    steps:
+      - cmd: cargo run --release
+  # Arc<Mutex<_>> where each thread could hand its result back.
+  arc-mutex:
+    dir: rust
+    overlay: { src/main.rs: arc-mutex/src/main.rs }
+    steps:
+      - cmd: cargo clippy
+      - cmd: cargo run
+        varies: true
+  arc-fixed:
+    dir: rust
+    overlay: { src/main.rs: arc-fixed/src/main.rs }
+    steps:
+      - cmd: cargo run
+        varies: true
+  # tokio with features = ["full"] against the features a program uses.
+  tokio-full:
+    dir: async
+    local_target: true
+    steps:
+      - cmd: cargo tree -e normal --prefix none --no-dedupe | sort -u
+      - cmd: cargo build 2>&1 | grep -c Compiling
+  tokio-lean:
+    dir: async
+    local_target: true
+    overlay: { Cargo.toml: tokio-lean/Cargo.toml, src/main.rs: blocking-fixed/src/main.rs }
+    steps:
+      - cmd: cargo tree -e normal --prefix none --no-dedupe | sort -u
+      - cmd: cargo build 2>&1 | grep -c Compiling
+      - cmd: cargo run
+        varies: true

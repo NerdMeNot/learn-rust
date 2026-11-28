@@ -3,15 +3,22 @@ title: "Guardrails: the lints and checks that catch an assistant's habits"
 description: "Rust guardrails set once per project: Clippy lints in Cargo.toml, cargo fmt, rust-version, tests and CI, and checking the crates an assistant suggests."
 ---
 
+import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session } from '../../../components/guide'
 
-[Reviewing Rust an assistant wrote](/assistant/review/) is a checklist for a person reading a diff. This page is the other half: settings you write once in a project so that tools catch the common mistakes on every change, whoever or whatever wrote the code. Most of them cost a few lines in `Cargo.toml` and one CI file. None of them is about assistants as such. An `unwrap()` in a library is the same problem whether a person typed it late at night or a tool suggested it. A diff that arrives quickly and reads well is simply easier to wave through, and a check that runs every time does not get tired.
-
-The code on this page was written for this site to show each pattern. It is a typical shape, not the output of any particular tool. Every warning, error and test result below comes from a real run with Rust 1.99.1 on Linux (ARM64):
-
-<Session guide="assistant-guardrails" run="versions" />
+A first draft of a small stock-keeping library gets eight warnings from the Clippy lints on this page, among them two `unwrap()` calls, a `todo!()` and a lock held across an `.await`, and `cargo clippy` still exits 0. Warnings do not fail a build, so an assistant that checks the exit status, or a person who skims past yellow text, moves on. This page is the settings you write once in a project so that a check like that fails, on every change, whoever or whatever wrote the code; the runs behind it are described in the note at the end.
 
 <Remember>Put lint levels in `Cargo.toml` under `[lints]`, so every `cargo clippy` uses them. In CI, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`, and let a failure block the merge.</Remember>
+
+## In short
+
+- Copy the `[lints]` table and `clippy.toml` from [the short version](#the-short-version) into each project, or start from the [starter kit](/assistant/starter/), which has them already.
+- Keep lints at `warn` while you write, and add `-D warnings` in CI so nothing merges with a warning.
+- Use `#[expect(lint, reason = "...")]` instead of `#[allow]`, so an exception says why and reports itself when it is no longer needed.
+- Set `rust-version`, and build with that version in CI: declaring it does not test it.
+- Look up every crate you did not choose yourself before it goes into `Cargo.toml`.
+
+None of these is about assistants as such. An `unwrap()` in a library is the same problem whoever typed it, but a diff that arrives quickly and reads well is easier to wave through, and a check that runs every time does not get tired. [Reviewing Rust an assistant wrote](/assistant/review/) is the other half, the reading a person does, and the [one-page checklist](/assistant/checklist/) has both on one page.
 
 ## Lint levels in `Cargo.toml`
 
@@ -23,7 +30,7 @@ The project is a small stock-keeping library, `stock`. Its `Cargo.toml` and `cli
 
 <Files guide="assistant-guardrails" dir="rust" files={["Cargo.toml", "clippy.toml"]} />
 
-The lints, with the group and default level each one has in this toolchain. Rather than trust my memory, I read both from Clippy: `clippy-driver -W help` prints every lint with its default level, and every group with the lints it contains. It spells names with hyphens; in `Cargo.toml` and in attributes they use underscores. The last step asks rustc the same question about its own lint, `unsafe_code`.
+The lints, with the group and default level each one has in this toolchain, read from Clippy itself: `clippy-driver -W help` prints every lint with its default level, and every group with the lints it contains. It spells names with hyphens; in `Cargo.toml` and in attributes they use underscores. The last step asks rustc the same question about its own lint, `unsafe_code`.
 
 <Session guide="assistant-guardrails" run="groups" />
 
@@ -84,7 +91,7 @@ No output and exit 0: nothing to report, with tests included.
 )]
 ```
 
-`#[allow(lint)]` silences a lint. `#[expect(lint)]` silences it too, but it also checks that the lint really fires there. The Rust Reference says that if the lint is not emitted, "the `unfulfilled_lint_expectations` lint will be emitted at the attribute" ([diagnostic attributes](https://doc.rust-lang.org/reference/attributes/diagnostics.html)). So when the code changes and the exception is no longer needed, the attribute says so. Here I replace `.unwrap()` with `.unwrap_or_default()` and run Clippy again:
+`#[allow(lint)]` silences a lint. `#[expect(lint)]` silences it too, but it also checks that the lint really fires there. The Rust Reference says that if the lint is not emitted, "the `unfulfilled_lint_expectations` lint will be emitted at the attribute" ([diagnostic attributes](https://doc.rust-lang.org/reference/attributes/diagnostics.html)). So when the code changes and the exception is no longer needed, the attribute says so. Here `.unwrap()` is replaced with `.unwrap_or_default()` and Clippy runs again:
 
 <Session guide="assistant-guardrails" run="expect-unfulfilled" />
 
@@ -156,7 +163,7 @@ These are the three commands from this page, in a GitHub Actions workflow. This 
 What each line does:
 
 - **`actions/checkout@v7`** fetches the repository. v7 is the version its [README](https://github.com/actions/checkout) shows, checked in November 2026.
-- **`dtolnay/rust-toolchain@stable`** installs Rust; the version is chosen by the `@` part (`@stable`, `@nightly`, or a version such as `@1.89.0`), and `components` adds `rustfmt` and `clippy` ([README](https://github.com/dtolnay/rust-toolchain)). [`actions-rust-lang/setup-rust-toolchain`](https://github.com/actions-rust-lang/setup-rust-toolchain) is a common alternative; I did not use it here.
+- **`dtolnay/rust-toolchain@stable`** installs Rust; the version is chosen by the `@` part (`@stable`, `@nightly`, or a version such as `@1.89.0`), and `components` adds `rustfmt` and `clippy` ([README](https://github.com/dtolnay/rust-toolchain)). [`actions-rust-lang/setup-rust-toolchain`](https://github.com/actions-rust-lang/setup-rust-toolchain) is a common alternative, not used here.
 - **`--locked`** makes Cargo fail instead of changing `Cargo.lock`, so CI builds the dependency versions that were reviewed and committed.
 - **Order.** `cargo fmt --check` compiles nothing, so it is the quickest to fail and goes first.
 
@@ -166,7 +173,7 @@ A CI failure only protects anything if it blocks the merge. On GitHub that is a 
 
 The compiler checks that your code calls a crate correctly. It cannot check that the crate is the one you meant. A suggested `Cargo.toml` line or `cargo add` command can name a crate that does not exist, or one whose name is close to a well-known crate but that belongs to someone else.
 
-A name that does not exist is the easy case. `cargo add` asks the crates.io index and stops (I checked first that this name returned "not found" from the crates.io API, in November 2026):
+A name that does not exist is the easy case. `cargo add` asks the crates.io index and stops (this name returned "not found" from the crates.io API when checked in November 2026):
 
 <Files guide="assistant-guardrails" dir="newproj" files={["Cargo.toml"]} />
 
@@ -174,7 +181,7 @@ A name that does not exist is the easy case. `cargo add` asks the crates.io inde
 
 The harder case is a name that does exist because someone registered it. A 2025 USENIX Security paper, [*We Have a Package for You!*](https://arxiv.org/abs/2406.10279), generated 576,000 code samples in two languages with 16 code-generating models and found that the packages they named included names that did not exist, at least 5.2% on average for the commercial models and 21.7% for the open-source ones. It describes this as a form of package confusion attack: an attacker can publish a package under a name that tools tend to invent, and then a suggestion that used to fail at `cargo add` succeeds. The same risk exists for lookalike names of popular crates (typosquatting), whoever types them.
 
-So before adding a crate you did not pick yourself, look at it. `cargo info` (part of Cargo) prints what the registry knows about a package: its description, licence, `rust-version`, links to documentation and repository, and its features. I asked for a pinned version so the output stays comparable, but it still comes from the network:
+So before adding a crate you did not pick yourself, look at it. `cargo info` (part of Cargo) prints what the registry knows about a package: its description, licence, `rust-version`, links to documentation and repository, and its features. The command asks for a pinned version so the output stays comparable, but it still comes from the network:
 
 <Session guide="assistant-guardrails" run="info" />
 
@@ -229,13 +236,19 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Then, by hand or with cargo-deny: look at every new dependency before it goes in, and write a `reason` on every exception you keep.
+Then, by hand or with cargo-deny: look at every new dependency before it goes in, and write a `reason` on every exception you keep. The [starter kit](/assistant/starter/) is a template project with these files, an `AGENTS.md` and a `deny.toml` already in place.
 
 ## Read more
 
 - Clippy: the [lint list for 1.99](https://clippy.rust-lang.org/rust-1.99.0/index.html) (each lint has an anchor, such as `#unwrap_used`) and [lint configuration](https://doc.rust-lang.org/clippy/lint_configuration.html).
 - The Cargo Book: [`[lints]`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section), [rust-version](https://doc.rust-lang.org/cargo/reference/rust-version.html), [`cargo info`](https://doc.rust-lang.org/cargo/commands/cargo-info.html), and [Continuous integration](https://doc.rust-lang.org/cargo/guide/continuous-integration.html).
 - The Rust Reference: [lint attributes, including `expect` and `reason`](https://doc.rust-lang.org/reference/attributes/diagnostics.html).
-- In this section: [Reviewing Rust an assistant wrote](/assistant/review/), [Briefing an assistant on a Rust project](/assistant/briefing/) (which can point at the settings on this page), and the project [Review an assistant-style first draft](/projects/assistant-review/).
+- In this section: the [one-page checklist](/assistant/checklist/), the [starter kit](/assistant/starter/), [Reviewing Rust an assistant wrote](/assistant/review/), [Briefing an assistant on a Rust project](/assistant/briefing/) (which can point at the settings on this page), and the project [Review an assistant-style first draft](/projects/assistant-review/).
 
-<p class="lr-fine">Versions on this page: Rust 1.99.1 and Clippy 0.1.99 (lint list 1.99.0), checked in November 2026. The stock crate has no dependencies; anyhow 1.0.104 appears only in the <code>cargo info</code> run.</p>
+<Aside type="note" title="How this page was made">
+The code on this page was written for this site to show each pattern. It is a typical shape, not the output of any particular tool or model. Every warning, error and test result comes from a real run, with Rust 1.99.1 and Clippy 0.1.99 (lint list 1.99.0) on Linux (ARM64):
+
+<Session guide="assistant-guardrails" run="versions" />
+
+The stock crate has no dependencies; anyhow 1.0.104 appears only in the `cargo info` run, which reads crates.io. cargo-deny and cargo-audit were not run, and the CI workflow was run as the same commands in the site's image, not on GitHub. Tool versions, documentation quotes and the crates.io lookup were checked in November 2026.
+</Aside>

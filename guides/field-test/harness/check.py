@@ -4,7 +4,8 @@
     python3 check.py clippy --guardrails  the guardrail [lints] table (lints.toml), as -D warnings
     python3 check.py clippy --review      the off-by-default lints from /assistant/review/'s table
     python3 check.py test                 the hidden tests, each run on its own with a time limit
-    python3 check.py markers              how often some patterns appear in the code (comments removed)
+    python3 check.py markers              how often some patterns appear in the library code (comments,
+                                          strings and #[cfg(test)] modules removed)
 
 Every check prints what the tool printed, then a summary block the report reads. Exit code:
 the tool's (Clippy), 0 when every test passed (test), always 0 (markers). The guide runs each
@@ -254,10 +255,38 @@ MARKERS = [
 ]
 
 
+def split_test_modules(code):
+    """(the code outside `#[cfg(test)]` items, the code inside them). The answer's own unit
+    tests are not part of the library, are not run here, and are not linted by `clippy --lib`,
+    so the counts leave them out. Works on code whose comments and strings are already removed,
+    so every brace is a real one."""
+    outside, inside, i = [], [], 0
+    for m in re.finditer(r'#\[cfg\(test\)\]', code):
+        if m.start() < i:
+            continue
+        start = code.find('{', m.end())
+        if start < 0:
+            break
+        depth, j = 0, start
+        while j < len(code):
+            depth += {'{': 1, '}': -1}.get(code[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        outside.append(code[i:m.start()])
+        inside.append(code[m.start():j + 1])
+        i = j + 1
+    outside.append(code[i:])
+    return ''.join(outside), ''.join(inside)
+
+
 def markers():
-    code = strip_comments_and_strings(open(os.path.join(ROOT, 'src', 'lib.rs')).read())
+    code, tests = split_test_modules(strip_comments_and_strings(open(os.path.join(ROOT, 'src', 'lib.rs')).read()))
     lines = sum(1 for l in code.splitlines() if l.strip())
+    own_tests = len(re.findall(r'#\[(?:tokio::)?test\b', tests))
+    print('counted outside #[cfg(test)] modules')
     print(f'{"lines of code":<18} {lines}')
+    print(f'{"own unit tests":<18} {own_tests} (in #[cfg(test)], not run here)')
     for label, pattern in MARKERS:
         print(f'{label:<18} {len(re.findall(pattern, code))}')
     return 0

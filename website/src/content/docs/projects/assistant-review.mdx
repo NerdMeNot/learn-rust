@@ -3,13 +3,22 @@ title: "Project: reviewing an assistant-style first draft"
 description: "Review a plausible first draft of an async Rust program step by step: Clippy lints, a real error type, fewer clones, no shared lock, and tests."
 ---
 
+import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-This page takes one small async program and reviews it in five steps. The program, `logstat`, reads several log files at once with Tokio and reports how many lines each level has, and the slowest request. Step 0 is a first draft of the kind an assistant might hand back: it compiles, it runs, and on the sample logs it prints the right answer. We wrote it ourselves, to show typical shapes in one place; it is not the output of any particular tool. Every program, warning and test result below is a real run in the image (Rust 1.99.1, Linux ARM64).
-
-The checklist this page follows is [Reviewing Rust an assistant wrote](/assistant/review/), and the lints come from [Guardrails](/assistant/guardrails/). The ideas behind each fix have their own pages: [Errors in real apps](/build/app-errors/), [Working with the Borrow Checker](/learn/borrow-checker/), the [Tokio guide](/build/tokio/) and [Testing](/build/testing/).
+After four steps of fixes, Clippy with every guardrail lint on and `-D warnings` prints nothing, and the program still counts a `WARN` line as an error and reports `items=40` as the slowest request. Two tests, written before the fix and seen to fail, are what catch them. This page reviews one small async program in five steps, and those two bugs are why the last step is tests. How the draft and the runs were made is in the note at the end.
 
 <Remember>A program that compiles and prints the right answer once has passed two checks out of many. Lints catch a set of habits by name. The rest, such as logic that is wrong on input you did not try, and a design that shares what it could hand over, you find by reading, and you pin down with a test.</Remember>
+
+## In short
+
+- Run a draft on bad input before you trust it: here a missing file gave a panic, `files 4` and exit code 0.
+- Turn on the [guardrail lints](/assistant/guardrails/) first. On this draft they turned one default warning into nine findings.
+- Then read for what lints cannot see: searches that should be field matches, a blocking read in async code, a shared lock where each task could return its result.
+- Fix one concern per step, and rerun the same three inputs after each.
+- Write a failing test for each logic bug before you fix it.
+
+The program, `logstat`, reads several log files at once with Tokio and reports how many lines each level has, and the slowest request. Step 0 is a first draft of the kind an assistant might hand back: it compiles, it runs, and on the sample logs it prints the right answer. The checklist this page follows is [Reviewing Rust an assistant wrote](/assistant/review/) (or the [one-page version](/assistant/checklist/)), and the lints come from [Guardrails](/assistant/guardrails/). The ideas behind each fix have their own pages: [Errors in real apps](/build/app-errors/), [Working with the Borrow Checker](/learn/borrow-checker/), the [Tokio guide](/build/tokio/) and [Testing](/build/testing/).
 
 The first `cargo` command downloads `tokio` and `thiserror` from crates.io, so it needs network. Each step's folder has its own committed `Cargo.lock`, which pins tokio 1.54.1 and thiserror 2.0.21.
 
@@ -215,12 +224,15 @@ The program is better, not finished. These are the questions a reviewer would st
 2. **Read line by line.** Replace `read_to_string` with `tokio::io::BufReader` and `lines()`, and keep the tests passing. The `Stats` and `count_line` don't change.
 3. **Bound the work.** Put a `Semaphore` in `summarize`, as in the [indexer project](/projects/indexer/), and test that at most N files are open at once.
 4. **Report every bad file.** Collect all the errors instead of returning the first, and print them all. Decide what the exit code should be when some files were fine.
+5. **Port a program of your own.** [Port a program with an assistant](/projects/port-with-assistant/) takes a Go or Python program to Rust with an assistant, with the same review at each step.
 
 ## Read more
 
-- On this site: [Reviewing Rust an assistant wrote](/assistant/review/), [Guardrails](/assistant/guardrails/), [Errors in real apps](/build/app-errors/), the [Tokio guide](/build/tokio/), [Testing](/build/testing/) and [More testing](/further/testing-more/).
+- On this site: [Reviewing Rust an assistant wrote](/assistant/review/), the [one-page checklist](/assistant/checklist/), [Guardrails](/assistant/guardrails/), [Port a program with an assistant](/projects/port-with-assistant/), [Errors in real apps](/build/app-errors/), the [Tokio guide](/build/tokio/), [Testing](/build/testing/) and [More testing](/further/testing-more/).
 - [Clippy's lint list for Rust 1.99](https://clippy.rust-lang.org/rust-1.99.0/index.html), with each lint's group and default level.
 - [The `[lints]` section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section) of the Cargo book.
 - [`tokio::task::spawn`](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn.html), [`JoinHandle`](https://docs.rs/tokio/1.54.1/tokio/task/struct.JoinHandle.html) and [`tokio::fs`](https://docs.rs/tokio/1.54.1/tokio/fs/index.html).
 
-<p class="lr-fine">The project is the guide <code>project-assistant-review</code>: tokio 1.54.1 and thiserror 2.0.21, as pinned in each step's <code>Cargo.lock</code>.</p>
+<Aside type="note" title="How this page was made">
+The draft in step 0 was written for this site, to show typical shapes in one place. It is not the output of any particular tool or model. Every program, warning and test result on this page comes from a real run in the site's image, with Rust 1.99.1 on Linux (ARM64), tokio 1.54.1 and thiserror 2.0.21, as pinned in each step's `Cargo.lock`. The project is the guide `project-assistant-review` in the site's repository. The Clippy lint groups and the documentation quoted were checked in November 2026.
+</Aside>

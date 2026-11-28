@@ -3,13 +3,22 @@ title: "Briefing an assistant on a Rust project"
 description: "What to tell a coding assistant about a Rust project: an AGENTS.md template, the compiler's full errors, the ownership decision and pinned crate versions."
 ---
 
+import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-A coding assistant starts every session knowing nothing about your project. It does not know which commands must pass, which crates you allow, or that a library in your workspace must never panic. It fills those gaps with guesses, and in Rust a guess often compiles. [Why Rust](/start/why-rust/#when-an-assistant-writes-your-rust) makes the case that compiling is where review starts, not where it ends. This page is the step before review: what to write down once, so the first draft is closer to right, and what to send back when the compiler says no.
+Build code written for base64 0.22 against a `Cargo.lock` that pins 0.13.1, and the compiler stops with E0433 and E0432: errors about paths, with nothing in them that says "wrong version". It is easy to believe the assistant made the names up. The fix is one line the assistant was never given: which version the project uses. This page is about that kind of line: what to write down once, so the first draft is closer to right, and what to send back when the compiler says no. The runs behind it are described in the note at the end.
 
-There are four parts. A short instructions file in the repository. The compiler's full output, pasted as it is. A clear question about ownership when an error has more than one fix. And the crate versions the project really uses.
+<Remember>Write down once what an assistant cannot work out from the code: the commands that must pass, the rules Rust leaves to you, and the versions in `Cargo.lock`. When the compiler refuses, send its full output and your answer to the ownership question.</Remember>
 
-The Rust code on this page was written for this site to show typical shapes. It is not the output of any particular assistant or model. Every command output, compiler error and Clippy message on this page comes from a real run, on Linux on ARM64 with Rust 1.99.1.
+## In short
+
+- Put an instructions file (`AGENTS.md`, or your tool's name for it) in the repository, with [the commands that must pass](#a-ready-to-copy-instructions-file), and run them yourself once before you hand it over.
+- Paste compiler errors whole, from `error[...]` to the end. The `note:` and `help:` lines are often where the fix is.
+- When an error has two fixes, such as clone or borrow, say which one you want and why. "Make it compile" accepts both.
+- Name the versions of your main crates, commit `Cargo.lock`, and link docs.rs pages with the version in the URL.
+- The instructions are context, not enforcement. CI, set up in [Guardrails](/assistant/guardrails/), checks that they were followed.
+
+A coding assistant starts every session knowing nothing about your project. It does not know which commands must pass, which crates you allow, or that a library in your workspace must never panic. It fills those gaps with guesses, and in Rust a guess often compiles. [Why Rust](/start/why-rust/#when-an-assistant-writes-your-rust) makes the case that compiling is where review starts, not where it ends. There are four parts here: a short instructions file in the repository, the compiler's full output, a clear answer about ownership when an error has more than one fix, and the crate versions the project really uses. The [starter kit](/assistant/starter/) has the instructions file already in a template project.
 
 ## Where the instructions go
 
@@ -37,7 +46,7 @@ Here is the whole file for a small crate, `tally`: a library that parses order l
 Each section is there for a reason:
 
 - **The commands that must pass**, in the order to run them, written exactly as you would type them. "Run the linter" leaves the assistant to guess the flags; `cargo clippy --all-targets -- -D warnings` does not. `--all-targets` includes tests and examples, and `-D warnings` turns every warning into an error, so "it builds with warnings" no longer counts as done.
-- **The toolchain.** `rust-version` in `Cargo.toml` records the oldest Rust the crate supports. The [Cargo reference](https://doc.rust-lang.org/cargo/reference/rust-version.html) says Cargo reports an error when the package is built with an older toolchain, and that Clippy's `incompatible_msrv` lint uses the field too. Here it is the toolchain I tested with, 1.99. If you claim an older one, test on it.
+- **The toolchain.** `rust-version` in `Cargo.toml` records the oldest Rust the crate supports. The [Cargo reference](https://doc.rust-lang.org/cargo/reference/rust-version.html) says Cargo reports an error when the package is built with an older toolchain, and that Clippy's `incompatible_msrv` lint uses the field too. Here it is the toolchain the crate was tested with, 1.99. If you claim an older one, test on it.
 - **Where things live.** One line per file. It stops the assistant from putting parsing code in `main.rs`, or a second error type next to `ParseError`.
 - **The rules.** Each is a decision Rust leaves to you, and that an assistant cannot work out from the code alone. The error split (thiserror in the library, anyhow in the binary) is the one [Errors in real apps](/build/app-errors/) explains; drop that line if your project does it differently. `unwrap` outside tests and `main` is the habit [Why Rust](/start/why-rust/#when-an-assistant-writes-your-rust) warns about. The `// SAFETY:` rule is the one [`unsafe`, honestly](/learn/unsafe/) teaches. "Never weaken, skip or delete a test" and "do not silence a warning with `#[allow(...)]`" close the two quickest ways to turn a red build green.
 - **How to report back.** The full output of a failed command, and a note on every ownership change. The last two sections of this page show why.
@@ -50,7 +59,7 @@ An instructions file that lists a command nobody has run is a guess too. Here ar
 
 <Session guide="assistant-briefing" run="checks" />
 
-`cargo fmt --check` only checks. It changes no files, prints the diff it would apply, and fails. Here it is on the same crate with `src/main.rs` written in long lines (that was my first draft of this crate, and the first run of the checks caught it):
+`cargo fmt --check` only checks. It changes no files, prints the diff it would apply, and fails. Here it is on the same crate with `src/main.rs` written in long lines (the first draft of this crate was like that, and the first run of the checks caught it):
 
 <Session guide="assistant-briefing" run="unformatted" />
 
@@ -143,6 +152,8 @@ When an assistant proposes a new dependency, the same applies in reverse: ask wh
 
 ## A checklist
 
+The [one-page checklist](/assistant/checklist/) has these points together with the review and guardrail ones, ready to print.
+
 **Before you ask**
 
 - The instructions file is in the repository, in the place your tool reads, and its commands pass on the code as it is now.
@@ -171,6 +182,9 @@ When an assistant proposes a new dependency, the same applies in reverse: ask wh
 - Tool documentation for instructions files: [Claude Code](https://code.claude.com/docs/en/memory), [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions), [Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
 - The Cargo book: [the `rust-version` field](https://doc.rust-lang.org/cargo/reference/rust-version.html) and [Cargo.toml vs Cargo.lock](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html).
 - `base64` on docs.rs, at the two versions on this page: [0.13.1](https://docs.rs/base64/0.13.1/base64/) and [0.22.1](https://docs.rs/base64/0.22.1/base64/).
+- In this section: the [one-page checklist](/assistant/checklist/) and the [starter kit](/assistant/starter/), a template project with an `AGENTS.md` built from this page.
 - In this course: [Working with the Borrow Checker](/learn/borrow-checker/), [Errors in real apps](/build/app-errors/), [Reading compiler errors](/errors/), [E0382](/errors/e0382/).
 
-<p class="lr-fine">The versions this page is about are anyhow 1.0.104, thiserror 2.0.21 and base64 0.13.1 and 0.22.1, as pinned in each project's <code>Cargo.lock</code>. The tool documentation in the first table was checked in November 2026.</p>
+<Aside type="note" title="How this page was made">
+The Rust code on this page was written for this site to show typical shapes. It is not the output of any particular assistant or model. Every command output, compiler error and Clippy message comes from a real run, with Rust 1.99.1 on Linux (ARM64). The crate versions are anyhow 1.0.104, thiserror 2.0.21, and base64 0.13.1 and 0.22.1, as pinned in each project's `Cargo.lock`. The tool documentation in the first table was checked in November 2026.
+</Aside>

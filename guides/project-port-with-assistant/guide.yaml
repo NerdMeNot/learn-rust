@@ -1,0 +1,179 @@
+# Project: porting a Python program to Rust with an assistant
+name: orders
+sessions:
+  # Step 0: the original, on its sample file and on the inputs it handles.
+  py-run:
+    dir: step0-python
+    steps:
+      - cmd: python3 orders.py data/orders.csv
+  py-errors:
+    dir: step0-python
+    steps:
+      - cmd: python3 orders.py data/bad-rows.csv; echo "exit code $?"
+        show: "$ python3 orders.py data/bad-rows.csv; echo \"exit code $?\""
+      - cmd: python3 orders.py data/missing.csv; echo "exit code $?"
+        show: "$ python3 orders.py data/missing.csv; echo \"exit code $?\""
+      - cmd: python3 orders.py data/columns.csv; echo "exit code $?"
+        show: "$ python3 orders.py data/columns.csv; echo \"exit code $?\""
+      - cmd: python3 orders.py data/empty.csv; echo "exit code $?"
+        show: "$ python3 orders.py data/empty.csv; echo \"exit code $?\""
+  # Step 1: the line-by-line port, before the quick fixes. One line per error.
+  draft-build:
+    dir: step1-port
+    overlay:
+      src/main.rs: snippet-draft/src/main.rs
+    steps:
+      - cmd: "set -o pipefail; cargo build 2>&1 | grep -E '^error'"
+        show: "$ cargo build    # only the lines that start with error"
+        expect: fail
+  draft-clone-help:
+    dir: step1-port
+    overlay:
+      src/main.rs: snippet-draft/src/main.rs
+    steps:
+      - cmd: "cargo build 2>&1 | grep -A4 '^help: you can .clone'"
+        show: "$ cargo build    # the help under E0382"
+  draft2-build:
+    dir: step1-port
+    overlay:
+      src/main.rs: snippet-draft2/src/main.rs
+    steps:
+      - cmd: cargo build
+        expect: fail
+  port-diff:
+    dir: step1-port
+    overlay:
+      draft/main.rs: snippet-draft/src/main.rs
+    steps:
+      - cmd: diff -u --label draft/main.rs --label src/main.rs draft/main.rs src/main.rs
+        show: "$ diff -u draft/main.rs src/main.rs    # file dates left out"
+        expect: any
+  port-run:
+    dir: step1-port
+    steps:
+      - cmd: python3 original/orders.py data/orders.csv
+      - cmd: cargo run -q -- data/orders.csv
+  # Step 2: Clippy's defaults, then the lint table.
+  port-clippy:
+    dir: step1-port
+    steps:
+      - cmd: "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c"
+  lints-count:
+    dir: step2-lints
+    steps:
+      - cmd: "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c"
+  lints-slice:
+    dir: step2-lints
+    steps:
+      - cmd: "cargo clippy 2>&1 | grep -A7 'indexing into a string'"
+        show: "$ cargo clippy    # the string_slice warning"
+  # Step 2: the same inputs, original first.
+  edge-bad:
+    dir: step1-port
+    steps:
+      - cmd: python3 original/orders.py data/bad-rows.csv; echo "exit code $?"
+        show: "$ python3 original/orders.py data/bad-rows.csv; echo \"exit code $?\""
+      - cmd: cargo run -q -- data/bad-rows.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/bad-rows.csv; echo \"exit code $?\""
+  edge-spaces:
+    dir: step1-port
+    steps:
+      - cmd: python3 original/orders.py data/spaces.csv
+      - cmd: cargo run -q -- data/spaces.csv
+      - cmd: "python3 -c 'print(int(\" 3\"), int(\"+3\"), int(\"1_000\"), float(\" 4.50 \"))'"
+  edge-big:
+    dir: step1-port
+    steps:
+      - cmd: python3 original/orders.py data/big.csv
+      - cmd: cargo run -q -- data/big.csv
+  edge-names:
+    dir: step1-port
+    steps:
+      - cmd: python3 original/orders.py data/names.csv
+      - cmd: cargo run -q -- data/names.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/names.csv; echo \"exit code $?\""
+  edge-ties:
+    dir: step1-port
+    steps:
+      - cmd: python3 original/orders.py data/ties.csv
+      - cmd: "cargo build -q; for i in $(seq 20); do cargo run -q -- data/ties.csv | sed -n '2,4p' | cut -d' ' -f1 | paste -sd' '; done | sort | uniq -c"
+        show: "$ for i in $(seq 20); do cargo run -q -- data/ties.csv | sed -n '2,4p' | cut -d' ' -f1 | paste -sd' '; done | sort | uniq -c"
+        varies: true
+  edge-errors:
+    dir: step1-port
+    steps:
+      - cmd: cargo run -q -- data/missing.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/missing.csv; echo \"exit code $?\""
+      - cmd: cargo run -q -- data/columns.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/columns.csv; echo \"exit code $?\""
+      - cmd: cargo run -q -- data/empty.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/empty.csv; echo \"exit code $?\""
+  compare-port:
+    dir: step1-port
+    steps:
+      - cmd: bash compare.sh
+        varies: true
+  # Step 3: types.
+  types-compare:
+    dir: step3-types
+    steps:
+      - cmd: bash compare.sh
+  types-count:
+    dir: step3-types
+    steps:
+      - cmd: "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c"
+  # Step 4: errors as values.
+  errors-run:
+    dir: step4-errors
+    steps:
+      - cmd: cargo run -q -- data/bad-rows.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/bad-rows.csv; echo \"exit code $?\""
+      - cmd: cargo run -q -- data/missing.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/missing.csv; echo \"exit code $?\""
+      - cmd: cargo run -q -- data/columns.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/columns.csv; echo \"exit code $?\""
+      - cmd: cargo run -q; echo "exit code $?"
+        show: "$ cargo run -q; echo \"exit code $?\""
+  errors-compare:
+    dir: step4-errors
+    steps:
+      - cmd: bash compare.sh
+      - cmd: "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c"
+  # Step 5: ownership, iterators and strings.
+  ownership-compare:
+    dir: step5-ownership
+    steps:
+      - cmd: bash compare.sh
+      - cmd: cargo clippy --all-targets -- -D warnings
+  # Step 6: tests. First the comparison test against the literal port.
+  red:
+    dir: step1-port
+    overlay:
+      tests/same_as_original.rs: rust/tests/same_as_original.rs
+    steps:
+      - cmd: "set -o pipefail; cargo test -q --test same_as_original 2>&1 | grep -E 'files differ|^test result'"
+        show: "$ cargo test --test same_as_original    # the step 1 port; only the verdict lines"
+        expect: fail
+        varies: true
+  test:
+    dir: rust
+    steps:
+      - cmd: "set -o pipefail; cargo test -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
+        show: "$ cargo test -- --test-threads=1    # timings replaced by X.XXs"
+  final:
+    dir: rust
+    steps:
+      - cmd: cargo clippy --all-targets -- -D warnings
+      - cmd: cargo run -q -- data/orders.csv
+  # The ForLang claims, one program per language.
+  langs:
+    dir: langs
+    steps:
+      - cmd: go run port.go
+      - cmd: javac Port.java && java Port
+      - cmd: kotlinc port.kt -include-runtime -d port.jar && java -jar port.jar
+      - cmd: bash cs.sh port.cs
+        show: "$ dotnet run"
+      - cmd: tsc --strict --target es2022 --module nodenext --types node port.ts && node port.js
+      - cmd: gcc -Wall -Wextra port.c -o port_c && ./port_c
+      - cmd: g++ -std=c++20 -Wall -Wextra port.cpp -o port_cpp && ./port_cpp
