@@ -61,6 +61,9 @@ export function settle(committed: unknown, fresh: unknown): unknown {
   if (!fresh || typeof fresh !== 'object' || !committed || typeof committed !== 'object') return fresh
   const c = committed as Record<string, unknown>
   const f = fresh as Record<string, unknown>
+  // Settling keeps a committed run only for the same program. If the code changed, the new run
+  // is the truth for it, whatever the noise rules say (and even if the step is marked varying).
+  if (typeof f.code === 'string' && typeof c.code === 'string' && f.code !== c.code) return fresh
   // Once a run has been seen to vary, it varies: a later pair of runs that happened to agree
   // (two hash maps that came out in the same order) does not make it stable.
   const varies = f.varies === true || c.varies === true

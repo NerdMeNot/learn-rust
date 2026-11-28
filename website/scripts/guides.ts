@@ -125,6 +125,9 @@ export function writeGuide(g: ReturnType<typeof loadGuides>[number], results: Re
   // A re-run that differs from the committed output only by noise keeps the committed text (see settle.ts).
   const dest = join(outDir, `${g.id}.json`)
   const data = { id: g.id, files: g.files, sessions, gotcha }
-  const settled = existsSync(dest) ? settle(JSON.parse(readFileSync(dest, 'utf8')), data) : data
+  // A guide's outputs carry no code of their own (the files are in `files`), so a changed file
+  // makes the whole guide fresh: settling only keeps committed runs of unchanged programs.
+  const committed = existsSync(dest) ? JSON.parse(readFileSync(dest, 'utf8')) : undefined
+  const settled = committed && JSON.stringify(committed.files) === JSON.stringify(data.files) ? settle(committed, data) : data
   writeFileSync(dest, JSON.stringify(settled, null, 1) + '\n')
 }
