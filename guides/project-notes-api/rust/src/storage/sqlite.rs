@@ -2,6 +2,12 @@ use super::{NoteStore, StoreError};
 use crate::domain::{Note, NoteText};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::str::FromStr;
+use std::time::Duration;
+
+/// How long a statement waits for another writer's lock before failing with
+/// "database is locked". Well under `http::REQUEST_TIMEOUT` (one second): a write the
+/// client was told timed out must not quietly happen afterwards.
+pub const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Notes in SQLite. Cloning shares the pool.
 #[derive(Clone)]
@@ -34,7 +40,7 @@ impl From<sqlx::Error> for StoreError {
 impl SqliteStore {
     /// Opens (or, with `mode=rwc`, creates) the database and applies `migrations/`.
     pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
-        let options = SqliteConnectOptions::from_str(url)?;
+        let options = SqliteConnectOptions::from_str(url)?.busy_timeout(BUSY_TIMEOUT);
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
             .connect_with(options)

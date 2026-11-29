@@ -1,19 +1,143 @@
-# Project: a notes API (axum + sqlx + SQLite)
+# Project: a notes API (axum + sqlx + SQLite), told as a long read.
 #
 # Everything the page shows comes from here. Cargo downloads the crates the first time
 # (the image has no registry), so the first command of a session is labelled "needs network".
-# The server sessions never open the port in a test: `test` calls the router in-process.
-# `serve` starts the server in the background (the runner kills it when the session ends);
-# `shutdown` starts it, stops it with SIGTERM and SIGINT, and waits for it, in the foreground.
-# A file database (notes.db) is created in the session's own directory and thrown away with it.
+#
+# Two projects:
+#   first/   the first half of the story: one main.rs, swapped per version with an overlay
+#            (stage2/ ... stage4/). Notes in a Vec, then a file, then SQLite through rusqlite.
+#   rust/    the API you'd deploy: three layers, sqlx, timeouts, graceful shutdown, tests.
+# scripts/ holds the shell clients the sessions run against a live server on localhost:3000.
+#
+# Timing: lock.sh holds SQLite's write lock for 4 s and tally.sh counts the answers that
+# took under 2 s, so the counts have a margin of seconds either way. in-flight.sh sends its
+# body over 0.5 s, the signal goes at 0.2 s and the request timeout is 1 s.
 name: notes-api
 sessions:
-  test:
-    dir: rust
+  # Version 1: a Vec behind a Mutex. It works, and it takes anything.
+  v1:
+    dir: first
     steps:
-      - cmd: cargo test -- --test-threads=1 2>&1 | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
-        show: '$ cargo test -- --test-threads=1    # needs network the first time (crates); timings replaced by X.XXs'
+      - cmd: cargo run
+        show: '$ cargo run    # needs network the first time (crates)'
+        background: true
+        ready: listening on
         timeout: 1500
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d '{"text":"learn axum"}'
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d '{"text":""}'
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d '{"text":"   "}'
+      - cmd: printf '{"text":"%s"}' "$(head -c 1000000 /dev/zero | tr '\0' x)" > big.json
+        show: "$ printf '{\"text\":\"%s\"}' \"$(head -c 1000000 /dev/zero | tr '\\0' x)\" > big.json    # a note of a million x's"
+      - cmd: >-
+          curl -s -o /dev/null -w '[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d @big.json
+      - cmd: printf '{"text":"%s"}' "$(head -c 3000000 /dev/zero | tr '\0' x)" > huge.json
+        show: "$ printf '{\"text\":\"%s\"}' \"$(head -c 3000000 /dev/zero | tr '\\0' x)\" > huge.json    # three million"
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d @huge.json
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d '{"txt":"typo"}'
+      - cmd: curl -s localhost:3000/notes | head -c 120; echo
+        show: '$ curl -s localhost:3000/notes | head -c 120    # the first 120 bytes'
+  # Version 2: write notes.json while holding the std MutexGuard, across an .await.
+  v2:
+    dir: first
+    overlay:
+      src/main.rs: stage2/src/main.rs
+    steps:
+      - cmd: "cargo build 2>&1 | sed -E 's/long-type-[0-9]+/long-type-N/'; exit ${PIPESTATUS[0]}"
+        show: '$ cargo build    # needs network the first time (crates); a number in a file name replaced by N'
+        expect: fail
+        timeout: 1500
+  v2-debug:
+    dir: first
+    overlay:
+      src/main.rs: stage2-debug/src/main.rs
+    steps:
+      - cmd: "cargo build 2>&1 | sed -E 's/long-type-[0-9]+/long-type-N/'; exit ${PIPESTATUS[0]}"
+        show: '$ cargo build    # with #[axum::debug_handler] on create; a number in a file name replaced by N'
+        expect: fail
+        timeout: 1500
+  # Version 3: rusqlite behind a Mutex. A client that stops halfway is never timed out.
+  v3:
+    dir: first
+    overlay:
+      src/main.rs: stage3/src/main.rs
+      slow-client.sh: scripts/slow-client.sh
+    steps:
+      - cmd: cargo run
+        show: '$ cargo run    # needs network the first time (crates)'
+        background: true
+        ready: listening on
+        timeout: 1500
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d '{"text":"saved this time"}'
+      - cmd: curl -s -w '\n[%{http_code}]\n' localhost:3000/notes
+      - cmd: bash slow-client.sh
+  # Version 4: version 3 plus a one-second TimeoutLayer. It fixes the slow client, and
+  # does nothing while the database is locked, because the handler blocks its thread.
+  v4:
+    dir: first
+    overlay:
+      src/main.rs: stage4/src/main.rs
+      slow-client.sh: scripts/slow-client.sh
+      lock.sh: scripts/lock.sh
+      tally.sh: scripts/tally.sh
+    steps:
+      - cmd: cargo run
+        show: '$ cargo run    # needs network the first time (crates)'
+        background: true
+        ready: listening on
+        timeout: 1500
+      - cmd: bash slow-client.sh
+      - cmd: bash lock.sh | bash tally.sh
+      - cmd: sqlite3 notes.db 'SELECT count(*) FROM notes'
+  # The final API with sqlx's default busy timeout (5 s): nothing blocks, every request
+  # times out at 1 s, and some writes happen anyway once the lock is released.
+  lock-default-busy:
+    dir: rust
+    overlay:
+      src/storage/sqlite.rs: fixes/sqlite-default-busy.rs
+      lock.sh: scripts/lock.sh
+      tally.sh: scripts/tally.sh
+    steps:
+      - cmd: cargo run 2>&1 | tee server.log
+        show: '$ cargo run    # needs network the first time; the log is also copied to server.log'
+        background: true
+        ready: listening on
+        timeout: 1500
+      - cmd: bash lock.sh | bash tally.sh
+      - cmd: sleep 1; sqlite3 notes.db 'SELECT count(*) FROM notes'
+        show: "$ sqlite3 notes.db 'SELECT count(*) FROM notes'    # a second after the lock was released"
+      - cmd: grep -c 'slow statement' server.log
+  # The final API: a busy timeout well under the request timeout.
+  lock:
+    dir: rust
+    overlay:
+      slow-client.sh: scripts/slow-client.sh
+      lock.sh: scripts/lock.sh
+      tally.sh: scripts/tally.sh
+    steps:
+      - cmd: cargo run 2>&1 | tee server.log
+        show: '$ cargo run    # needs network the first time; the log is also copied to server.log'
+        background: true
+        ready: listening on
+        timeout: 1500
+      - cmd: bash slow-client.sh
+      - cmd: bash lock.sh | bash tally.sh
+      - cmd: sleep 1; sqlite3 notes.db 'SELECT count(*) FROM notes'
+        show: "$ sqlite3 notes.db 'SELECT count(*) FROM notes'    # a second after the lock was released"
+      - cmd: grep -c 'database is locked' server.log
+      - cmd: grep -m 1 'database is locked' server.log
   serve:
     dir: rust
     steps:
@@ -35,8 +159,68 @@ sessions:
       - cmd: >-
           curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
           -H 'content-type: application/json' -d '{"text":"   "}'
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d "{\"text\":\"$(head -c 281 /dev/zero | tr '\0' x)\"}"
+        show: "$ curl -s -w '\\n[%{http_code}]\\n' -X POST localhost:3000/notes -H 'content-type: application/json' -d \"{\\\"text\\\":\\\"$(head -c 281 /dev/zero | tr '\\0' x)\\\"}\"    # 281 x's"
+      - cmd: printf '{"text":"%s"}' "$(head -c 1000000 /dev/zero | tr '\0' x)" > big.json
+        show: "$ printf '{\"text\":\"%s\"}' \"$(head -c 1000000 /dev/zero | tr '\\0' x)\" > big.json    # the million x's again"
+      - cmd: >-
+          curl -s -w '\n[%{http_code}]\n' -X POST localhost:3000/notes
+          -H 'content-type: application/json' -d @big.json
       - cmd: cat server.log
         show: '$ cat server.log    # what the server logged'
+  # SIGTERM while a request is still arriving, without graceful shutdown: the process dies.
+  no-graceful:
+    dir: rust
+    local_target: true
+    overlay:
+      src/main.rs: fixes/main-no-graceful.rs
+      in-flight.sh: scripts/in-flight.sh
+    steps:
+      - cmd: cargo build
+        show: '$ cargo build    # needs network the first time (crates)'
+        timeout: 1500
+      - cmd: |-
+          ./target/debug/notes-api > server.log 2>&1 &
+          pid=$!
+          timeout 20 sh -c 'until grep -q "listening on" server.log; do sleep 0.1; done'
+          bash in-flight.sh & client=$!
+          sleep 0.2; kill -TERM $pid
+          wait $pid; status=$?; wait $client
+          echo "server exit status: $status"
+          sqlite3 notes.db 'SELECT count(*) FROM notes'
+  # The same with graceful shutdown: the request finishes, then the server stops.
+  # Then a client that never finishes: the request timeout ends it, and the server stops.
+  in-flight:
+    dir: rust
+    local_target: true
+    overlay:
+      in-flight.sh: scripts/in-flight.sh
+      slow-client.sh: scripts/slow-client.sh
+    steps:
+      - cmd: cargo build
+        show: '$ cargo build    # needs network the first time (crates)'
+        timeout: 1500
+      - cmd: |-
+          ./target/debug/notes-api > server.log 2>&1 &
+          pid=$!
+          timeout 20 sh -c 'until grep -q "listening on" server.log; do sleep 0.1; done'
+          bash in-flight.sh & client=$!
+          sleep 0.2; kill -TERM $pid
+          wait $pid; status=$?; wait $client
+          echo "server exit status: $status"
+          sqlite3 notes.db 'SELECT id, text FROM notes'
+          cat server.log
+      - cmd: |-
+          ./target/debug/notes-api > server.log 2>&1 &
+          pid=$!
+          timeout 20 sh -c 'until grep -q "listening on" server.log; do sleep 0.1; done'
+          bash slow-client.sh & client=$!
+          sleep 0.2; kill -TERM $pid
+          wait $pid; status=$?; wait $client
+          echo "server exit status: $status"
+          cat server.log
   # Run, stop with SIGTERM, wait, start again: the note is still there. Then SIGINT (Ctrl-C),
   # and a bad setting. local_target so that ./target/debug/notes-api is the real path.
   shutdown:
@@ -63,6 +247,12 @@ sessions:
           wait $pid; echo "exit status: $?"
           cat server.log
       - cmd: 'BIND_ADDR=nope ./target/debug/notes-api; echo "exit status: $?"'
+  test:
+    dir: rust
+    steps:
+      - cmd: cargo test -- --test-threads=1 2>&1 | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test -- --test-threads=1    # needs network the first time (crates); timings replaced by X.XXs'
+        timeout: 1500
   # Async fn in a trait is not dyn compatible: the reason the API is generic over the store.
   dyn-store:
     dir: rust

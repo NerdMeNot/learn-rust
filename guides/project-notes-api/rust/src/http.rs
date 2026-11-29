@@ -5,7 +5,7 @@ use crate::domain::{InvalidText, Note, NoteText};
 use crate::storage::{NoteStore, StoreError};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
@@ -14,6 +14,15 @@ use serde::Deserialize;
 use serde_json::json;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
+use tower_http::timeout::TimeoutLayer;
+
+/// How long a request may take, from the moment its headers have arrived to its
+/// response. Short, so the runs on this page are quick: choose yours from how long
+/// your clients will wait.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+/// A note is at most 280 characters, so a body over 16 KiB is not a note.
+pub const MAX_BODY: usize = 16 * 1024;
 
 pub fn router<S: NoteStore>(store: S) -> Router {
     Router::new()
@@ -21,6 +30,11 @@ pub fn router<S: NoteStore>(store: S) -> Router {
         .route("/notes", get(list::<S>).post(create::<S>))
         .route("/notes/{id}", get(get_one::<S>).delete(remove::<S>))
         .with_state(Arc::new(store))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            REQUEST_TIMEOUT,
+        ))
 }
 
 #[derive(Deserialize)]

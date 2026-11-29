@@ -1,7 +1,15 @@
-# Project: a concurrent file indexer
+# Project: a concurrent file indexer (std threads, then rayon)
+#
+# The final crate is rust/. Each stage swaps files in with `overlay`:
+#   stage1  one file after another          stage2  a thread per file
+#   stage3  a worker pool, one shared index stage4  a worker pool, an index per worker
+# The snippet-* folders are the mistakes the page makes on the way.
+# `gen` writes the 20,000-file corpus; the same arguments always write the same bytes, so
+# every count on the page repeats. Timings are never printed raw: `race` prints ratios of
+# medians, and every step whose output depends on timing is marked `varies`.
 name: indexer
 sessions:
-  # Step 1: walk a directory and count each file, one after the other.
+  # Step 1: walk a directory and index each file, one after the other.
   step1-test:
     dir: rust
     overlay:
@@ -10,7 +18,8 @@ sessions:
       src/main.rs: stage1/src/main.rs
     steps:
       - cmd: "set -o pipefail; cargo test --lib -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
-        show: "$ cargo test --lib -- --test-threads=1    # timings replaced by X.XXs"
+        show: "$ cargo test --lib -- --test-threads=1    # needs network the first time (crates)"
+        timeout: 900
   step1-run:
     dir: rust
     overlay:
@@ -19,62 +28,203 @@ sessions:
       src/main.rs: stage1/src/main.rs
     steps:
       - cmd: cargo run -q -- sample
+        timeout: 900
       - cmd: printf '\377\376 not text' > sample/blob.bin && cargo run -q -- sample
         show: "$ printf '\\377\\376 not text' > sample/blob.bin    # a file that is not UTF-8\n$ cargo run -q -- sample"
         expect: fail
       - cmd: cargo run -q -- no-such-dir
         expect: fail
-  # Step 2: a semaphore bounds how many files are in flight.
-  step2-test:
+  # Step 1 on 20,000 files. The kernel/user ratio comes from bash's `time`.
+  step1-corpus:
     dir: rust
+    local_target: true
     overlay:
+      src/lib.rs: stage1/src/lib.rs
       src/walk.rs: stage1/src/walk.rs
-      src/pipeline.rs: stage2/src/pipeline.rs
+      src/main.rs: stage1/src/main.rs
+    steps:
+      - cmd: cargo build -q --release --bin indexer --bin gen
+        show: "$ cargo build -q --release --bin indexer --bin gen    # optimised: timings of a debug build mean little"
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: target/release/indexer corpus | tail -n 3
+      - cmd: "TIMEFORMAT='%U %S'; { time target/release/indexer corpus > /dev/null; } 2>&1 | awk '{ printf \"time in the kernel: %.1fx the time in your code\\n\", $2 / $1 }'"
+        show: "$ time target/release/indexer corpus > /dev/null    # printed as kernel (sys) time over user time"
+        varies: true
+  # Step 2: a thread per file. It works, and the kernel does most of the work.
+  step2:
+    dir: rust
+    local_target: true
+    overlay:
+      src/lib.rs: stage1/src/lib.rs
+      src/walk.rs: stage1/src/walk.rs
       src/main.rs: stage2/src/main.rs
     steps:
-      - cmd: "set -o pipefail; cargo test --lib -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
-        show: "$ cargo test --lib -- --test-threads=1    # timings replaced by X.XXs"
-  # Step 3: a bounded channel between the walker and the workers.
-  step3-test:
+      - cmd: cargo build -q --release --bin indexer --bin gen
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: target/release/indexer corpus | tail -n 3
+      - cmd: "TIMEFORMAT='%U %S'; { time target/release/indexer corpus > /dev/null; } 2>&1 | awk '{ printf \"time in the kernel: %.1fx the time in your code\\n\", $2 / $1 }'"
+        show: "$ time target/release/indexer corpus > /dev/null    # printed as kernel (sys) time over user time"
+        varies: true
+  # Step 2 on a slow disk: every file takes a second to answer once open (snippet-slow-disk).
+  slow-disk:
+    dir: rust
+    local_target: true
+    overlay:
+      src/lib.rs: stage1/src/lib.rs
+      src/walk.rs: stage1/src/walk.rs
+      src/main.rs: stage2/src/main.rs
+      src/index.rs: snippet-slow-disk/src/index.rs
+    steps:
+      - cmd: cargo build -q --release --bin indexer --bin gen
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: ulimit -n
+        show: "$ ulimit -n    # how many files one process may have open"
+      - cmd: 'target/release/indexer corpus > out.txt; echo "exit status: $?"'
+      - cmd: tail -n 2 out.txt
+        varies: true
+      - cmd: "grep -o 'error: .*' out.txt | sort | uniq -c"
+        varies: true
+  # Step 3, first try: one plain index, moved into every worker.
+  move:
     dir: rust
     overlay:
       src/walk.rs: stage3/src/walk.rs
-      src/pipeline.rs: stage3/src/pipeline.rs
-      src/main.rs: stage3/src/main.rs
+      src/pipeline.rs: snippet-move/src/pipeline.rs
     steps:
-      - cmd: "set -o pipefail; cargo test --lib -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
-        show: "$ cargo test --lib -- --test-threads=1    # timings replaced by X.XXs"
-  # Step 4 is the final crate in rust/.
+      - cmd: cargo build
+        expect: fail
+        timeout: 900
+  # Second try: an Rc<RefCell<Index>>.
+  rc:
+    dir: rust
+    overlay:
+      src/walk.rs: stage3/src/walk.rs
+      src/pipeline.rs: snippet-rc/src/pipeline.rs
+    steps:
+      - cmd: cargo build
+        expect: fail
+        timeout: 900
+  # Step 3 without `drop(tx)`: the workers wait for a path that never comes.
+  hang:
+    dir: rust
+    local_target: true
+    overlay:
+      src/walk.rs: stage3/src/walk.rs
+      src/pipeline.rs: snippet-hang/src/pipeline.rs
+    steps:
+      - cmd: cargo build -q
+        timeout: 900
+      - cmd: 'timeout 10 target/debug/indexer sample; echo "exit status: $?"'
+        show: "$ timeout 10 target/debug/indexer sample; echo \"exit status: $?\"    # 124: timeout had to stop it"
+  # Step 3: Arc<Mutex<Index>>, one lock per word.
+  step3:
+    dir: rust
+    local_target: true
+    overlay:
+      src/walk.rs: stage3/src/walk.rs
+      src/pipeline.rs: stage3/src/pipeline.rs
+    steps:
+      - cmd: cargo build -q --release
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: target/release/indexer corpus 8 | tail -n 2
+      - cmd: target/release/race corpus 1 8
+        varies: true
+  # Step 3 with every lock counted (snippet-busy).
+  busy:
+    dir: rust
+    local_target: true
+    overlay:
+      src/walk.rs: stage3/src/walk.rs
+      src/pipeline.rs: snippet-busy/src/pipeline.rs
+      src/bin/busy.rs: snippet-busy/src/bin/busy.rs
+    steps:
+      - cmd: cargo build -q --release
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: target/release/busy corpus 1 8
+        varies: true
+  # Step 4: an index per worker, merged once at the end.
+  step4:
+    dir: rust
+    local_target: true
+    overlay:
+      src/walk.rs: stage4/src/walk.rs
+      src/pipeline.rs: stage4/src/pipeline.rs
+    steps:
+      - cmd: cargo build -q --release
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: target/release/indexer corpus 8 | tail -n 2
+      - cmd: target/release/race corpus 1 8
+        varies: true
+  # The final crate: rayon.
+  versions:
+    dir: rust
+    steps:
+      - cmd: cargo tree --depth 1
+        show: "$ cargo tree --depth 1    # needs network the first time (crates)"
+        timeout: 900
   test:
     dir: rust
     steps:
       - cmd: "set -o pipefail; cargo test --lib -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
-        show: "$ cargo test --lib -- --test-threads=1    # timings replaced by X.XXs"
-  # The job count changes how the work is scheduled, not the answer.
+        show: "$ cargo test --lib -- --test-threads=1"
+        timeout: 900
+  final:
+    dir: rust
+    local_target: true
+    steps:
+      - cmd: cargo build -q --release
+        timeout: 900
+      - cmd: target/release/gen corpus 20000
+      - cmd: target/release/indexer corpus | tail -n 2
+      - cmd: target/release/race corpus 1 4 8
+        varies: true
+  # The thread count changes how the work is scheduled, not the answer.
   jobs:
     dir: rust
+    local_target: true
     steps:
       - cmd: cargo build -q
+        timeout: 900
       - cmd: target/debug/indexer sample 4
-      - cmd: target/debug/indexer sample 1 > one.txt && target/debug/indexer sample 16 > sixteen.txt && diff one.txt sixteen.txt && echo "identical output with 1 job and with 16"
+      - cmd: target/debug/indexer sample 1 > one.txt && target/debug/indexer sample 16 > sixteen.txt && diff one.txt sixteen.txt && echo "identical output with 1 thread and with 16"
         show: "$ indexer sample 1 > one.txt; indexer sample 16 > sixteen.txt; diff one.txt sixteen.txt"
       - cmd: target/debug/indexer sample 0
         expect: fail
-    local_target: true
-  # A worker that holds an Rc across an await: the compiler refuses it.
-  not-send:
+  # A file that cannot be read, in the middle of 20,000: first the draft that stops at the first error.
+  collect:
     dir: rust
+    local_target: true
     overlay:
-      src/main.rs: snippet-not-send/src/main.rs
+      src/pipeline.rs: snippet-collect/src/pipeline.rs
     steps:
-      - cmd: cargo build
+      - cmd: cargo build -q --release --bin indexer --bin gen
+        timeout: 900
+      - cmd: target/release/gen corpus 20000 && printf '\377\376 not text' > corpus/d07/blob.bin
+        show: "$ target/release/gen corpus 20000 && printf '\\377\\376 not text' > corpus/d07/blob.bin"
+      - cmd: target/release/indexer corpus
         expect: fail
+  bad-file:
+    dir: rust
+    local_target: true
+    steps:
+      - cmd: cargo build -q --release --bin indexer --bin gen
+        timeout: 900
+      - cmd: target/release/gen corpus 20000 && printf '\377\376 not text' > corpus/d07/blob.bin
+        show: "$ target/release/gen corpus 20000 && printf '\\377\\376 not text' > corpus/d07/blob.bin"
+      - cmd: 'target/release/indexer corpus > out.txt; echo "exit status: $?"'
+      - cmd: grep -E 'error|files,' out.txt
   # Try it yourself: make the channel bigger than the test allows.
   try-capacity:
     dir: rust
     steps:
       - cmd: "sed -i 's/let capacity = 2;/let capacity = 10;/; s/assert!(worst.load(SeqCst) <= capacity/assert!(worst.load(SeqCst) <= 2/' src/pipeline.rs"
-        show: "$ sed -i 's/let capacity = 2;/let capacity = 10;/; s/assert!(worst.load(SeqCst) <= capacity/assert!(worst.load(SeqCst) <= 2/' src/pipeline.rs"
       - cmd: "set -o pipefail; cargo test the_producer 2>&1 | grep -E '^test pipeline|got [0-9]+ ahead'"
         show: "$ cargo test the_producer 2>&1 | grep -E '^test pipeline|got [0-9]+ ahead'"
         expect: fail
+        timeout: 900
