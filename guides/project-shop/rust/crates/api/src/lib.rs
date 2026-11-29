@@ -5,6 +5,7 @@
 //! | --- | --- |
 //! | `PUT <sku> <cents> <name...>` | add or replace a product |
 //! | `GET <sku>` | show a product |
+//! | `DELETE <sku>` | remove a product |
 //! | `LIST` | show every product |
 //! | `TOTAL <sku>:<quantity> ...` | price an order |
 
@@ -53,6 +54,13 @@ impl Api {
                 let sku: Sku = sku.parse()?;
                 let product = self.catalog.get(&sku)?.ok_or(Error::NotFound(sku))?;
                 Ok(Response { status: 200, body: product.to_string() })
+            }
+            ["DELETE", sku] => {
+                let sku: Sku = sku.parse()?;
+                if !self.catalog.remove(&sku)? {
+                    return Err(Error::NotFound(sku));
+                }
+                Ok(Response { status: 200, body: "removed".into() })
             }
             ["LIST"] => {
                 let lines: Vec<String> =
@@ -109,6 +117,14 @@ mod tests {
     }
 
     #[test]
+    fn delete_removes() {
+        let api = api();
+        api.handle("PUT TEA 450 Tea");
+        assert_eq!(reply(&api, "DELETE TEA"), (200, "removed".into()));
+        assert_eq!(reply(&api, "GET TEA").0, 404);
+    }
+
+    #[test]
     fn list_is_in_sku_order() {
         let api = api();
         api.handle("PUT TEA 450 Tea");
@@ -131,6 +147,7 @@ mod tests {
         assert_eq!(reply(&api, "GET tea").0, 400);
         assert_eq!(reply(&api, "PUT TEA 4.50 Tea").0, 400);
         assert_eq!(reply(&api, "TOTAL TEA:0").0, 400);
-        assert_eq!(reply(&api, "DELETE TEA").0, 400);
+        assert_eq!(reply(&api, "DELETE TEA").0, 404);
+        assert_eq!(reply(&api, "SELL TEA").0, 400);
     }
 }

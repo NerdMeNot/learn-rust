@@ -33,6 +33,16 @@ impl FileCatalog {
         }
         Ok(items)
     }
+
+    fn save(&self, items: &BTreeMap<Sku, Product>) -> Result<(), Error> {
+        let mut text = String::new();
+        for p in items.values() {
+            let line = json!({ "sku": p.sku.as_str(), "name": p.name, "cents": p.price.cents() });
+            text.push_str(&line.to_string());
+            text.push('\n');
+        }
+        fs::write(&self.path, text).map_err(|e| Error::Store(e.to_string()))
+    }
 }
 
 fn parse_line(line: &str) -> Option<Product> {
@@ -52,13 +62,16 @@ impl Catalog for FileCatalog {
     fn put(&self, product: Product) -> Result<(), Error> {
         let mut items = self.load()?;
         items.insert(product.sku.clone(), product);
-        let mut text = String::new();
-        for p in items.values() {
-            let line = json!({ "sku": p.sku.as_str(), "name": p.name, "cents": p.price.cents() });
-            text.push_str(&line.to_string());
-            text.push('\n');
+        self.save(&items)
+    }
+
+    fn remove(&self, sku: &Sku) -> Result<bool, Error> {
+        let mut items = self.load()?;
+        let found = items.remove(sku).is_some();
+        if found {
+            self.save(&items)?;
         }
-        fs::write(&self.path, text).map_err(|e| Error::Store(e.to_string()))
+        Ok(found)
     }
 
     fn list(&self) -> Result<Vec<Product>, Error> {

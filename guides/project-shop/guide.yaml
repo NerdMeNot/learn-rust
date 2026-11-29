@@ -1,19 +1,175 @@
-# Project: a multi-crate shop. One workspace, four crates: core, storage, api, cli.
+# Project: a multi-crate shop, as a long read. The shop starts as one crate (mono/), is
+# split into a workspace (rust/, the finished project), and grows through the page.
+#
+# The stage folders hold the files that differ at an earlier point in the story. A
+# session lays them over rust/ so its output is what that point really printed:
+#   split/, split-response/   the first attempts at the split (no private_interfaces lint yet)
+#   v0.1.0/                   the four-crate workspace right after the split, version 0.1.0
+#   cycle/, cycle-dev/        shop-core reaching up for MemoryCatalog
+#   unify/                    a `samples` feature that changes what MemoryCatalog::new() returns
+#   demo/                     the fixed feature, five members, still 0.1.0, before `remove`
+#   remove/                   `remove` added to the trait, not yet implemented anywhere
+#   default/                  `remove` with a default body instead
+#   semver/                   shop-core 0.1.0's published manifest. The semver sessions put the
+#                             baseline in ../shop-core-0.1.0, beside the project: inside it,
+#                             cargo-semver-checks finds two packages named shop-core.
 name: shop
 sessions:
+  # ------------------------------------------------------------ one crate
+  mono-run:
+    dir: mono
+    steps:
+      - cmd: printf 'PUT TEA 450 Green tea, 100 g\nPUT MUG 1200 Enamel mug\nLIST\nTOTAL TEA:2 MUG\n' | cargo run -q
+      - cmd: printf 'PUT tea 450 Green tea, 100 g\nLIST\nGET tea\n' | cargo run -q; echo "exit status $?"
+      - cmd: cargo test 2>&1 | grep 'test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test    # just the summary; timings replaced by X.XXs'
+  mono-file:
+    dir: mono
+    steps:
+      - cmd: cargo run -q -- --db shop.jsonl PUT MUG 1200 Enamel mug
+      - cmd: cargo run -q -- --db shop.jsonl PUT tea 450 Green tea, 100 g
+      - cmd: cargo run -q -- --db shop.jsonl LIST; echo "exit status $?"
+      - cmd: cargo run -q -- --db shop.jsonl GET MUG; echo "exit status $?"
+      - cmd: cat shop.jsonl
+  # A one-line change, and what Cargo rebuilds.
+  mono-rebuild:
+    dir: mono
+    local_target: true
+    steps:
+      - cmd: cargo build
+      - cmd: sed -i 's/--db needs a file name/--db needs a file name, such as shop.jsonl/' src/main.rs
+      - cmd: cargo build -v 2>&1 | grep -E '^ +(Fresh|Dirty) ' | sed -E 's/ \(\/[^)]*\)//; s/ \([0-9.]+s, [^)]*\)$//; s/^ +//' | sort -k2,2
+        show: '$ cargo build -v    # only the Fresh and Dirty lines, sorted by crate; paths and timestamps removed'
+      - cmd: wc -l src/*.rs
+
+  # ------------------------------------------------------------ the split
   # Why the packages are called shop-core, not core.
   name-core:
     dir: rust
     steps:
       - cmd: cd "$(mktemp -d)" && cargo new --lib core 2>&1
         show: '$ cargo new --lib core'
-  # Step 1: the domain crate, tested on its own.
-  core:
+  # First attempt: shop-api still builds a Sku without checking it.
+  split-sku:
     dir: rust
+    overlay:
+      Cargo.toml: split/Cargo.toml
+      crates/core/Cargo.toml: v0.1.0/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: split/crates/api/src/lib.rs
     steps:
-      - cmd: cargo test -p shop-core 2>&1 | grep -E '^(   Doc-tests)|^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
-        show: '$ cargo test -p shop-core    # timings replaced by X.XXs'
-  # Step 2: storage, with the optional backend off and on.
+      - cmd: cargo build -p shop-cli
+        expect: fail
+  # Second attempt: Response is still pub(crate).
+  split-response:
+    dir: rust
+    overlay:
+      Cargo.toml: split/Cargo.toml
+      crates/core/Cargo.toml: v0.1.0/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: split-response/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo build -p shop-cli
+        expect: fail
+  # The same code with private_interfaces = "deny" in the workspace.
+  split-deny:
+    dir: rust
+    overlay:
+      Cargo.toml: v0.1.0/Cargo.toml
+      crates/core/Cargo.toml: v0.1.0/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: split-response/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo build -p shop-cli
+        expect: fail
+  # Split done: the lowercase SKU is refused.
+  split-done:
+    dir: rust
+    overlay:
+      Cargo.toml: v0.1.0/Cargo.toml
+      crates/core/Cargo.toml: v0.1.0/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: printf 'PUT tea 450 Green tea, 100 g\nPUT TEA 450 Green tea, 100 g\nLIST\n' | cargo run -q -p shop-cli; echo "exit status $?"
+  # One policy for every crate: an unsafe block in a crate that never mentions unsafe_code.
+  lints-unsafe:
+    dir: rust
+    overlay:
+      crates/api/examples/danger.rs: fixes/danger.rs
+    steps:
+      - cmd: cargo build -p shop-api --example danger
+        expect: fail
+  # The same one-line change, now in a workspace. Then one comma in shop-core.
+  ws-rebuild:
+    dir: rust
+    local_target: true
+    overlay:
+      Cargo.toml: v0.1.0/Cargo.toml
+      crates/core/Cargo.toml: v0.1.0/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo build -p shop-cli
+      - cmd: sed -i 's/--db needs a file name/--db needs a file name, such as shop.jsonl/' crates/cli/src/main.rs
+      - cmd: cargo build -v -p shop-cli 2>&1 | grep -E '^ +(Fresh|Dirty) ' | sed -E 's/ \(\/[^)]*\)//; s/ \([0-9.]+s, [^)]*\)$//; s/^ +//' | sort -k2,2
+        show: '$ cargo build -v -p shop-cli    # only the Fresh and Dirty lines, sorted by crate; paths and timestamps removed'
+      - cmd: sed -i 's|/// An amount of money in whole cents.|/// An amount of money, in whole cents.|' crates/core/src/money.rs
+      - cmd: cargo build -v -p shop-cli 2>&1 | grep -E '^ +(Fresh|Dirty) ' | sed -E 's/ \(\/[^)]*\)//; s/ \([0-9.]+s, [^)]*\)$//; s/^ +//' | sort -k2,2
+        show: '$ cargo build -v -p shop-cli    # the same filter'
+      - cmd: cargo tree -i shop-core
+
+  # ------------------------------------------------------------ a cycle
+  cycle:
+    dir: rust
+    overlay:
+      Cargo.toml: v0.1.0/Cargo.toml
+      crates/core/Cargo.toml: cycle/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo test -p shop-core
+        expect: fail
+  cycle-dev:
+    dir: rust
+    overlay:
+      Cargo.toml: v0.1.0/Cargo.toml
+      crates/core/Cargo.toml: cycle-dev/crates/core/Cargo.toml
+      crates/core/src/catalog.rs: cycle-dev/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo test -p shop-core --lib
+        expect: fail
+  # The same test as an integration test, against the same dev-dependency.
+  cycle-fixed:
+    dir: rust
+    overlay:
+      Cargo.toml: v0.1.0/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: v0.1.0/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo test -p shop-core --test real_catalog 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test -p shop-core --test real_catalog    # timings replaced by X.XXs'
+      - cmd: cargo tree -p shop-core
+
+  # ------------------------------------------------------------ features
+  # The additive kind: FileCatalog exists only with `file` on.
   storage:
     dir: rust
     steps:
@@ -29,24 +185,13 @@ sessions:
     steps:
       - cmd: cargo build -p shop-api --example gated
         expect: fail
-  # Step 3: the API on a memory catalog.
-  api:
-    dir: rust
-    steps:
-      - cmd: cargo test -p shop-api 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
-        show: '$ cargo test -p shop-api    # timings replaced by X.XXs'
-  # Step 4: the program, with the feature off.
+  # The program, with the feature off.
   cli:
     dir: rust
     steps:
-      - cmd: printf 'PUT TEA 450 Green tea, 100 g\nPUT MUG 1200 Enamel mug\nLIST\nTOTAL TEA:2 MUG\n' | cargo run -q -p shop-cli
-        show: |-
-          $ printf 'PUT TEA 450 Green tea, 100 g\nPUT MUG 1200 Enamel mug\nLIST\nTOTAL TEA:2 MUG\n' | cargo run -q -p shop-cli
-      - cmd: cargo run -q -p shop-cli -- GET TEA; echo "exit status $?"
-        show: '$ cargo run -q -p shop-cli -- GET TEA    # a new run, so the memory catalog is empty; then print the exit status'
       - cmd: cargo run -q -p shop-cli -- --db shop.jsonl LIST; echo "exit status $?"
         show: '$ cargo run -q -p shop-cli -- --db shop.jsonl LIST    # then print the exit status'
-  # Step 5: the same program with the feature on; the data is in a file.
+  # The same program with the feature on; the data is in a file.
   cli-file:
     dir: rust
     steps:
@@ -54,6 +199,160 @@ sessions:
       - cmd: cargo run -q -p shop-cli --features file -- --db shop.jsonl PUT TEA 450 Green tea, 100 g
       - cmd: cargo run -q -p shop-cli --features file -- --db shop.jsonl LIST
       - cmd: cat shop.jsonl
+  # Asking for a feature: who has it, and what it changes in the program's tests.
+  try:
+    dir: rust
+    steps:
+      - cmd: cargo build -p shop-core --features file
+        expect: fail
+      - cmd: cargo test -p shop-cli --features file 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test -p shop-cli --features file    # timings replaced by X.XXs'
+  # The other kind: `samples` changes what MemoryCatalog::new() returns.
+  unify:
+    dir: rust
+    local_target: true
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/Cargo.toml: unify/crates/storage/Cargo.toml
+      crates/storage/src/memory.rs: unify/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+      crates/storage/tests/contract.rs: v0.1.0/crates/storage/tests/contract.rs
+      crates/demo/src/main.rs: unify/crates/demo/src/main.rs
+    steps:
+      - cmd: cargo run -q -p shop-demo
+      - cmd: cargo run -q -p shop-cli -- GET TEA; echo "exit status $?"
+      - cmd: cargo build --workspace
+      - cmd: ./target/debug/shop GET TEA; echo "exit status $?"
+      - cmd: cargo test -p shop-api 2>&1 | grep 'test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test -p shop-api    # just the summaries; timings replaced by X.XXs'
+      - cmd: cargo test --workspace -- --test-threads=1 2>&1 | grep -E 'FAILED|panicked|left:|right:' | sed -E 's/ \([0-9]+\) panicked/ panicked/; s/finished in [0-9.]+s/finished in X.XXs/'; echo "cargo test exit status ${PIPESTATUS[0]}"
+        show: '$ cargo test --workspace -- --test-threads=1    # one test at a time; just the failures, then cargo''s exit status'
+      - cmd: cargo tree --workspace -e features -i shop-storage
+  unify-fixed:
+    dir: rust
+    local_target: true
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+      crates/core/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: demo/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/storage/tests/contract.rs: v0.1.0/crates/storage/tests/contract.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo build --workspace
+      - cmd: ./target/debug/shop GET TEA; echo "exit status $?"
+      - cmd: cargo run -q -p shop-demo
+      - cmd: cargo test --workspace 2>&1 | grep -c '^test .* ok$'; echo "cargo test exit status ${PIPESTATUS[0]}"
+        show: '$ cargo test --workspace    # count the passing tests, then print cargo''s exit status'
+
+  # ------------------------------------------------------------ a breaking change
+  # `remove` on the trait; no implementation has it yet.
+  remove-1:
+    dir: rust
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+      crates/core/src/catalog.rs: remove/crates/core/src/catalog.rs
+      crates/storage/src/memory.rs: demo/crates/storage/src/memory.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo build --workspace
+        expect: fail
+  # MemoryCatalog fixed. Three commands, three answers.
+  remove-2:
+    dir: rust
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+      crates/core/src/catalog.rs: remove/crates/core/src/catalog.rs
+      crates/storage/src/file.rs: v0.1.0/crates/storage/src/file.rs
+      crates/api/src/lib.rs: v0.1.0/crates/api/src/lib.rs
+    steps:
+      - cmd: cargo build --workspace; echo "exit status $?"
+      - cmd: cargo build --workspace --all-features
+        expect: fail
+      - cmd: cargo test --workspace
+        expect: fail
+  # Every implementation has it, and the API has DELETE.
+  remove-done:
+    dir: rust
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+    steps:
+      - cmd: cargo build --workspace --all-features --all-targets; echo "exit status $?"
+      - cmd: printf 'PUT TEA 450 Green tea, 100 g\nDELETE TEA\nDELETE TEA\nLIST\n' | cargo run -q -p shop-cli; echo "exit status $?"
+
+  # ------------------------------------------------------------ semver
+  semver-fail:
+    dir: rust
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+      ../shop-core-0.1.0/Cargo.toml: semver/Cargo.toml
+      ../shop-core-0.1.0/src/lib.rs: rust/crates/core/src/lib.rs
+      ../shop-core-0.1.0/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      ../shop-core-0.1.0/src/error.rs: rust/crates/core/src/error.rs
+      ../shop-core-0.1.0/src/money.rs: rust/crates/core/src/money.rs
+      ../shop-core-0.1.0/src/product.rs: rust/crates/core/src/product.rs
+    steps:
+      - cmd: curl -sSfL -o /tmp/semver-checks.tar.gz https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/cargo-semver-checks-aarch64-unknown-linux-gnu.tar.gz && echo '58531fa492d237c71b97d113a6d2a36209d96105956569cd0406aa66226ac928  /tmp/semver-checks.tar.gz' | sha256sum -c && tar -xzf /tmp/semver-checks.tar.gz -C "$CARGO_HOME/bin"
+        show: |-
+          $ curl -sSfL -o /tmp/semver-checks.tar.gz https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/cargo-semver-checks-aarch64-unknown-linux-gnu.tar.gz
+          $ echo '58531fa492d237c71b97d113a6d2a36209d96105956569cd0406aa66226ac928  /tmp/semver-checks.tar.gz' | sha256sum -c
+          $ tar -xzf /tmp/semver-checks.tar.gz -C "$CARGO_HOME/bin"
+      - cmd: cargo semver-checks --version
+      - cmd: cargo semver-checks -p shop-core --baseline-root ../shop-core-0.1.0 2>&1 | sed -E 's/\[ *[0-9.]+s\]/[ X.XXXs]/'; echo "exit status ${PIPESTATUS[0]}"
+        show: '$ cargo semver-checks -p shop-core --baseline-root ../shop-core-0.1.0    # timings replaced by X.XXXs; then the exit status'
+        raw: true    # keep its Checking line, which the runner would drop as Cargo noise
+  semver-default:
+    dir: rust
+    overlay:
+      Cargo.toml: demo/Cargo.toml
+      crates/core/src/catalog.rs: default/crates/core/src/catalog.rs
+      ../shop-core-0.1.0/Cargo.toml: semver/Cargo.toml
+      ../shop-core-0.1.0/src/lib.rs: rust/crates/core/src/lib.rs
+      ../shop-core-0.1.0/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      ../shop-core-0.1.0/src/error.rs: rust/crates/core/src/error.rs
+      ../shop-core-0.1.0/src/money.rs: rust/crates/core/src/money.rs
+      ../shop-core-0.1.0/src/product.rs: rust/crates/core/src/product.rs
+    steps:
+      - cmd: curl -sSfL -o /tmp/semver-checks.tar.gz https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/cargo-semver-checks-aarch64-unknown-linux-gnu.tar.gz && echo '58531fa492d237c71b97d113a6d2a36209d96105956569cd0406aa66226ac928  /tmp/semver-checks.tar.gz' | sha256sum -c && tar -xzf /tmp/semver-checks.tar.gz -C "$CARGO_HOME/bin"
+      - cmd: cargo semver-checks -p shop-core --baseline-root ../shop-core-0.1.0 2>&1 | sed -E 's/\[ *[0-9.]+s\]/[ X.XXXs]/'; echo "exit status ${PIPESTATUS[0]}"
+        show: '$ cargo semver-checks -p shop-core --baseline-root ../shop-core-0.1.0    # timings replaced by X.XXXs; then the exit status'
+        raw: true    # keep its Checking line, which the runner would drop as Cargo noise
+  # The finished project: every crate at 0.2.0.
+  semver-pass:
+    dir: rust
+    overlay:
+      ../shop-core-0.1.0/Cargo.toml: semver/Cargo.toml
+      ../shop-core-0.1.0/src/lib.rs: rust/crates/core/src/lib.rs
+      ../shop-core-0.1.0/src/catalog.rs: v0.1.0/crates/core/src/catalog.rs
+      ../shop-core-0.1.0/src/error.rs: rust/crates/core/src/error.rs
+      ../shop-core-0.1.0/src/money.rs: rust/crates/core/src/money.rs
+      ../shop-core-0.1.0/src/product.rs: rust/crates/core/src/product.rs
+    steps:
+      - cmd: curl -sSfL -o /tmp/semver-checks.tar.gz https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51.0/cargo-semver-checks-aarch64-unknown-linux-gnu.tar.gz && echo '58531fa492d237c71b97d113a6d2a36209d96105956569cd0406aa66226ac928  /tmp/semver-checks.tar.gz' | sha256sum -c && tar -xzf /tmp/semver-checks.tar.gz -C "$CARGO_HOME/bin"
+      - cmd: cargo semver-checks -p shop-core --baseline-root ../shop-core-0.1.0 2>&1 | sed -E 's/\[ *[0-9.]+s\]/[ X.XXXs]/'; echo "exit status ${PIPESTATUS[0]}"
+        show: '$ cargo semver-checks -p shop-core --baseline-root ../shop-core-0.1.0    # timings replaced by X.XXXs; then the exit status'
+        raw: true    # keep its Checking line, which the runner would drop as Cargo noise
+
+  # ------------------------------------------------------------ the finished workspace
+  core:
+    dir: rust
+    steps:
+      - cmd: cargo test -p shop-core 2>&1 | grep -E '^(   Doc-tests)|^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test -p shop-core    # timings replaced by X.XXs'
+  api:
+    dir: rust
+    steps:
+      - cmd: cargo test -p shop-api 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test -p shop-api    # timings replaced by X.XXs'
+  run:
+    dir: rust
+    steps:
+      - cmd: printf 'PUT TEA 450 Green tea, 100 g\nPUT MUG 1200 Enamel mug\nLIST\nTOTAL TEA:2 MUG\n' | cargo run -q -p shop-cli
+      - cmd: cargo run -q -p shop-cli -- GET TEA; echo "exit status $?"
+        show: '$ cargo run -q -p shop-cli -- GET TEA    # a new run, so the memory catalog is empty; then print the exit status'
   # The dependency graph.
   tree:
     dir: rust
@@ -61,19 +360,11 @@ sessions:
       - cmd: cargo tree --workspace
       - cmd: cargo tree --workspace --all-features
       - cmd: cargo tree --workspace -i shop-core
-  # One policy for four crates.
   lints:
     dir: rust
     steps:
       - cmd: cargo clippy --workspace --all-targets --all-features
-  lints-unsafe:
-    dir: rust
-    overlay:
-      crates/api/examples/danger.rs: fixes/danger.rs
-    steps:
-      - cmd: cargo build -p shop-api --example danger
-        expect: fail
-  # Everything, with the feature off and on.
+  # Everything, with the features off and on.
   all:
     dir: rust
     steps:
@@ -85,19 +376,3 @@ sessions:
       - cmd: cargo fmt --check
       - cmd: grep -c '^name = ' Cargo.lock
         show: '$ grep -c "^name = " Cargo.lock    # packages in the lock file'
-  # Things to try: each step is one task from the page's "Try it yourself".
-  try:
-    dir: rust
-    steps:
-      - cmd: cargo build -p shop-core --features file
-        expect: fail
-      - cmd: cargo test -p shop-cli --features file 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
-        show: '$ cargo test -p shop-cli --features file    # timings replaced by X.XXs'
-  # Task 3: a new required method on the trait. Which crates break?
-  try-remove:
-    dir: rust
-    overlay:
-      crates/core/src/catalog.rs: fixes/catalog-remove.rs
-    steps:
-      - cmd: cargo build --workspace --all-features
-        expect: fail

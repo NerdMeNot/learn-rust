@@ -9,6 +9,9 @@ pub trait Catalog: Send + Sync {
     /// Adds a product, or replaces the one with the same SKU.
     fn put(&self, product: Product) -> Result<(), Error>;
 
+    /// Removes a product. Returns whether there was one to remove.
+    fn remove(&self, sku: &Sku) -> Result<bool, Error>;
+
     /// Every product, in SKU order.
     fn list(&self) -> Result<Vec<Product>, Error>;
 }
@@ -36,6 +39,9 @@ mod tests {
             Ok(self.0.iter().find(|p| &p.sku == sku).cloned())
         }
         fn put(&self, _: Product) -> Result<(), Error> {
+            Err(Error::Store("read-only".into()))
+        }
+        fn remove(&self, _: &Sku) -> Result<bool, Error> {
             Err(Error::Store("read-only".into()))
         }
         fn list(&self) -> Result<Vec<Product>, Error> {
