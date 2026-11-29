@@ -213,7 +213,7 @@ The program is better, not finished. These are the questions a reviewer would st
 
 - **Is the format really `<time> <LEVEL> ...`?** The parser now trusts it exactly. A log that writes `[ERROR]` or `error` is skipped without a word, as unknown lines are. Whether that should be an error, a count of "other", or a warning is a decision about the logs you have, not about Rust.
 - **How big are the files?** `read_to_string` holds a whole file in memory. For logs of gigabytes, read line by line with a buffered reader instead.
-- **How many files?** There is one task per argument and no limit. A shell glob over a big directory could open thousands of files at once. The [indexer project](/projects/indexer/) bounds this with a semaphore.
+- **How many files?** There is one task per argument and no limit. A shell glob over a big directory could open thousands of files at once. The [indexer project](/projects/indexer/) bounds this with a fixed pool of threads.
 - **What happens after the first error?** `summarize` returns as soon as one handle gives an error. The other tasks are not cancelled: the `JoinHandle` docs say a dropped handle's task "continues running in the background and its return value is lost". Here the program exits right after, so it does no harm, but in a long-running service it would.
 - **No arguments** prints all zeros and exits with 0. A usage message would be kinder.
 - **Do the numbers mean what the report says?** "slowest" is the largest `ms=` on a counted line. Whether a line without a level should count towards it is a product question.
@@ -222,7 +222,7 @@ The program is better, not finished. These are the questions a reviewer would st
 
 1. **Make unknown levels visible.** Add an `other` counter, and a test with a `DEBUG` line. Then decide whether `main` should print it.
 2. **Read line by line.** Replace `read_to_string` with `tokio::io::BufReader` and `lines()`, and keep the tests passing. The `Stats` and `count_line` don't change.
-3. **Bound the work.** Put a `Semaphore` in `summarize`, as in the [indexer project](/projects/indexer/), and test that at most N files are open at once.
+3. **Bound the work.** Put a `Semaphore` in `summarize` (the [indexer project](/projects/indexer/) bounds its work with a fixed pool of threads instead), and test that at most N files are open at once.
 4. **Report every bad file.** Collect all the errors instead of returning the first, and print them all. Decide what the exit code should be when some files were fine.
 5. **Port a program of your own.** [Port a program with an assistant](/projects/port-with-assistant/) takes a Go or Python program to Rust with an assistant, with the same review at each step.
 
