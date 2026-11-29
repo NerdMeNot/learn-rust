@@ -5,7 +5,9 @@ description: "Rust and WebAssembly: build for wasm targets, call from Node with 
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-WebAssembly (Wasm) is, in the words of the [Wasmtime docs](https://docs.wasmtime.dev/), "a binary instruction format that is designed to be a portable compilation target for programming languages". A *host* (a browser, Node, or a runtime such as Wasmtime) loads a `.wasm` file and calls into it. Rust gets there by choosing a target. This page builds one small library, loads it from Node 24 with only `WebAssembly.instantiate`, then adds wasm-bindgen, wasm-pack and WASI.
+Rust compiles to WebAssembly by choosing a target, and the result runs in a browser, in Node, or in a runtime such as Wasmtime. The catch: a Wasm function only takes and returns numbers. Passing a string means writing bytes into the module's memory and handing over an address, and freeing them afterwards.
+
+This page does that by hand first, so you see what's really crossing, by loading one small library from Node 24 with nothing but `WebAssembly.instantiate`. Then it lets wasm-bindgen, wasm-pack and WASI do the work. (WebAssembly is, in the words of the [Wasmtime docs](https://docs.wasmtime.dev/), "a binary instruction format that is designed to be a portable compilation target for programming languages"; a *host* is whatever loads the `.wasm` file and calls into it.)
 
 Everything ran in the image behind this site (Linux ARM64, Rust 1.99.1). The image ships only the native Rust target and none of the Wasm tools, so sessions start with `rustup target add` and some download a pinned tool; those lines say `needs network`. The image has no browser, so nothing here ran in one.
 
@@ -28,7 +30,7 @@ A crate with `crate-type = ["cdylib"]` has no `main`. Each `#[unsafe(no_mangle)]
 <Files guide="interop-wasm" dir="lab" files={["run.mjs"]} run="plain" lang="typescript" title="JavaScript (Node 24)" />
 
 - **Numbers cross, nothing else does.** `add` and `fib` take and return numbers. The `u64` from `fib` arrived in JavaScript as a `bigint`.
-- **Text is bytes in memory.** `shout` cannot take a `&str`. The host asks the module for room with `alloc`, writes UTF-8 into `memory.buffer`, and passes an address and a length. The answer comes back as an address, with its length written through a second pointer. The host must `dealloc` all three: the module built them with `Box::into_raw`, so its own `dealloc` has to free them ([Smart pointers](/learn/smart-pointers/)). The length slot is 4 bytes because `usize` is 32 bits here.
+- **Text is bytes in memory.** `shout` can't take a `&str`. The host asks the module for room with `alloc`, writes UTF-8 into `memory.buffer`, and passes an address and a length. The answer comes back as an address, with its length written through a second pointer. The host must `dealloc` all three: the module built them with `Box::into_raw`, so its own `dealloc` has to free them ([Smart pointers](/learn/smart-pointers/)). The length slot is 4 bytes because `usize` is 32 bits here.
 - **An import is a function you hand in.** `host_log` is looked up in the `env` object passed to `instantiate`. The `#[link(wasm_import_module = "env")]` line names that module.
 - **A panic is a trap.** `divide(1, 0)` threw `RuntimeError: unreachable`. The message is that one word, with no Rust panic text. The rustc book page above says that on this target "`println!` does nothing".
 - **Views of memory go stale.** MDN says `Memory.grow()` ["detaches the previous buffer"](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Memory). The last lines show the old `Uint8Array` reporting length 0 after the module allocated 8 MiB. Make a new view after any call that may allocate.
@@ -42,7 +44,7 @@ Two crates, three builds each. `tiny` exports just `add`; `adder` also has the a
 
 - The debug builds are by far the largest, about 1.7 MB for one function. With `profile.dev.debug=0` it was about 20 KB, so most of that was debug information.
 - `wasm-opt` (from Binaryen) rejected the `small` module. The cause is `strip` in that profile: it removes the section that records which features the module uses, so `wasm-opt` does not know bulk memory is allowed. The same profile built with `strip=false` passes with no flag. For the stripped file, `--all-features` was the shortest fix (the six features printed are the ones rustc enables for this target), and the result still ran.
-- These counts come from one toolchain (rustc 1.99.1, Binaryen version_133). The debug counts also change with the directory you build in, and every size changes with the tool versions. What a size costs depends on where the file is served from, which I did not run.
+- These counts come from one toolchain (rustc 1.99.1, Binaryen version_133). The debug counts also change with the directory you build in, and every size changes with the tool versions. What a size costs depends on where the file is served from, which wasn't tested.
 
 ## wasm-bindgen: strings, classes and errors
 
@@ -54,7 +56,12 @@ Two crates, three builds each. `tiny` exports just `add`; `adder` also has the a
 
 <Session guide="interop-wasm" run="bindgen" only={[1,2,3,4,5,6,7]} />
 
-The `.d.ts` file is what a TypeScript caller sees: `shout(text: string): string`, and `sum` returns `bigint` because the Rust side returns `i64`. The `Result<i32, JsError>` became a thrown `Error` carrying Rust's own message. `Counter` became a class, and `use.js` calls its `free()` to release the Rust value; I did not test skipping it. `--target nodejs` made a CommonJS module; the [deployment page](https://wasm-bindgen.github.io/wasm-bindgen/reference/deployment.html) lists the others, including `web` and `bundler` for browsers, which I did not run.
+What you get:
+
+- The `.d.ts` file is what a TypeScript caller sees: `shout(text: string): string`, and `sum` returns `bigint` because the Rust side returns `i64`.
+- The `Result<i32, JsError>` became a thrown `Error` carrying Rust's own message.
+- `Counter` became a class, and `use.js` calls its `free()` to release the Rust value (skipping it wasn't tested).
+- `--target nodejs` made a CommonJS module; the [deployment page](https://wasm-bindgen.github.io/wasm-bindgen/reference/deployment.html) lists the others, including `web` and `bundler` for browsers, which weren't run.
 
 [wasm-pack](https://wasm-bindgen.github.io/wasm-pack/) wraps the same steps. It built the crate, fetched wasm-bindgen, ran `wasm-opt` and wrote a `package.json`. Its `greeter_bg.wasm` is 26,286 bytes against 35,932 from the command above; the extra step in its output is `wasm-opt`, and `wasm-pack build --no-opt` gave 35,932 again.
 
@@ -70,15 +77,15 @@ A WASI module is a program: it has `main`, arguments, an environment, stdin and 
 
 <Session guide="interop-wasm" run="wasi" />
 
-The same `.wasm` file ran under three hosts. The first run gave the module a directory (`--dir sandbox`) and a variable. The second gave it neither, so the module saw no variable and could not open `sandbox/note.txt`: a WASI module gets what the host hands over. Wasmer printed the same lines except `GREETING`, which I did not pass. Node's `node:wasi` printed the same lines as Wasmtime; its docs mark it "Stability: 1 - Experimental" and say not to rely on it to run untrusted code, so the session runs it with `--no-warnings`, which hides the experimental warning.
+The same `.wasm` file ran under three hosts. The first run gave the module a directory (`--dir sandbox`) and a variable. The second gave it neither, so the module saw no variable and couldn't open `sandbox/note.txt`: a WASI module gets only what the host hands over. Wasmer printed the same lines except `GREETING`, which wasn't passed. Node's `node:wasi` printed the same lines as Wasmtime; its docs mark it "Stability: 1 - Experimental" and say not to rely on it to run untrusted code, so the session runs it with `--no-warnings`, which hides the experimental warning.
 
-The source also builds for `wasm32-wasip2` and ran under Wasmtime with the same kinds of lines as the Wasmer run (argument `x`, no variable). I did not look inside the file; the [rustc book](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html) says the WASI standard effort was "rebased" on the Component Model and released as 0.2.0 ("WASIp2").
+The source also builds for `wasm32-wasip2` and ran under Wasmtime with the same kinds of lines as the Wasmer run (argument `x`, no variable). The file's contents weren't inspected; the [rustc book](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip1.html) says the WASI standard effort was "rebased" on the Component Model and released as 0.2.0 ("WASIp2").
 
 <Session guide="interop-wasm" run="wasip2" only={[1,4]} />
 
 ## The same job in your language
 
-Each row says how a language reaches Wasm and what ran here. Where the image has the tool, I built an `add` function and loaded it with one Node script (`callAdd.mjs`).
+Each row says how a language reaches Wasm and what ran here. Where the image has the tool, an `add` function was built and loaded with one Node script (`callAdd.mjs`).
 
 | Language | Way to WebAssembly | What ran here |
 | --- | --- | --- |
@@ -98,7 +105,7 @@ The output has Rust's 62-byte `add`, Go's module with 10 WASI imports, and Assem
 
 ## The gotcha is in `std`
 
-On Linux or macOS (here, in the image) the probe below prints `Ok`; I did not run it on Windows, where `echo` is a shell built-in:
+On Linux or macOS (here, in the image) the probe below prints `Ok`; it wasn't run on Windows, where `echo` is a shell built-in:
 
 <Session guide="interop-wasm" run="gotcha-native" />
 

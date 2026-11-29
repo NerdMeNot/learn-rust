@@ -5,7 +5,9 @@ description: "Rust for Java developers: what carries over, ten Java habits Rust 
 
 import { Files, Remember, Session } from '../../../components/guide'
 
-You know Java well, so a lot of Rust will feel familiar. This page covers the parts that do not. Every Java program here ran with `javac` and `java` from Temurin JDK 25.0.5, and every Rust program ran with Rust 1.99.1, in the image behind this site (Linux ARM64). Maven and Gradle are not in the image, so anything about them is marked *not run*. Compile the Java files one at a time: two of them declare a `Point`.
+Generics with bounds, lambdas, streams, records, sealed interfaces: you'll recognise a lot of Rust. Then you reach for `extends`, or `null`, or `final`, or a shared `ArrayList` you meant to lock later, and the compiler stops you.
+
+This page is ten of those habits. Each one puts a Java program next to what Rust does with it, and where Rust refuses, you see the real compiler error. The Java ran on Temurin JDK 25.0.5 and the Rust on 1.99.1, in the image behind this site (Linux ARM64). Maven and Gradle aren't in the image, so anything about them is marked *not run*. If you try the Java files, compile them one at a time: two of them declare a `Point`.
 
 <Remember>Rust checks things that Java leaves to convention: who owns a value, who may change it, and what may cross a thread.</Remember>
 
@@ -19,7 +21,7 @@ You know Java well, so a lot of Rust will feel familiar. This page covers the pa
 
 ## Ten habits to unlearn
 
-Each habit has the Java program on the left and what Rust does on the right. Where Rust refuses the Java shape, the right side is the real compiler error; fixes are in the [idiom table](#idiom-by-idiom) or [Try it yourself](#try-it-yourself). The compiler errors name `src/bin/fail.rs` because each failing program was copied to that file to build it.
+Java on the left, Rust on the right. Fixes are in the [idiom table](#idiom-by-idiom) or [Try it yourself](#try-it-yourself). The compiler errors name `src/bin/fail.rs` because each failing program was copied to that file to build it.
 
 ### 1. Reuse code with `extends`
 
@@ -30,11 +32,11 @@ A subclass inherits fields and methods, and a `User` variable can hold an `Admin
 <Files guide="for-java" dir="rust" files={["src/bin/inherit.rs"]} run="inherit" />
 </div>
 
-`super.describe()` became `self.user.describe()`, and `u.name` became `admin.user.name`. You write the path. Shared behaviour goes in a trait's default methods, shared data in a field ([Traits](/learn/traits/#a-trait-or-an-enum)).
+`super.describe()` became `self.user.describe()`, and `u.name` became `admin.user.name`. You spell out the path. Shared behaviour goes in a trait's default methods, shared data in a field ([Traits](/learn/traits/#a-trait-or-an-enum)).
 
 ### 2. Let `null` mean "no value"
 
-`ages.get("bo")` returned `null`, and unboxing it into an `int` threw at run time, after the first line had printed. Rust's `get` returns an `Option`, and an `Option<&i32>` is not an `i32`, so this does not compile.
+`ages.get("bo")` returned `null`, and unboxing it into an `int` threw at run time, after the first line had already printed. Rust's `get` returns an `Option`, and an `Option<&i32>` isn't an `i32`, so this doesn't compile.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Nulls.java"]} run="java-nulls" lang="java" />
@@ -56,7 +58,7 @@ If you want two lists, call `clone()`. If you want two names for one list, borro
 
 ### 4. Trust `final`
 
-`final` stops the variable from pointing at another list. The list itself still took two `add` calls. In Rust `let` freezes the value too, unless the type allows interior mutation ([Smart pointers](/learn/smart-pointers/)).
+`final` stops the variable from pointing at another list. The list itself still happily took two `add` calls. In Rust `let` freezes the value too, unless the type allows interior mutation ([Smart pointers](/learn/smart-pointers/)).
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Final.java"]} run="java-final" lang="java" />
@@ -67,7 +69,7 @@ If you want two lists, call `clone()`. If you want two names for one list, borro
 
 ### 5. Report failure with an exception
 
-`Integer.parseInt` declares nothing, so `javac` did not ask for a `catch`, and the failure arrived as a stack trace. Rust's `parse` returns a `Result`, and using it as a `u16` does not compile.
+`Integer.parseInt` declares nothing, so `javac` didn't ask for a `catch`, and the failure arrived as a stack trace. Rust's `parse` returns a `Result`, and using it as a `u16` doesn't compile.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Parse.java"]} run="java-parse" lang="java" />
@@ -78,7 +80,9 @@ The failure is part of the return type, so every caller sees it. Handle it with 
 
 ### 6. Return whatever you have, and let the GC keep it alive
 
-`longest` returned one of its two arguments, and the program printed the result even though `inner`, a `new String` on the heap, had gone out of scope: the object lives while something refers to it. Rust has no collector to keep a borrowed string alive, so the signature has to say which input the result borrows from.
+`longest` returned one of its two arguments, and the program printed the result even though `inner`, a `new String` on the heap, had gone out of scope. The object lives as long as something refers to it.
+
+Rust has no collector to keep a borrowed string alive, so the signature has to say which input the result borrows from.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Longest.java"]} run="java-longest" lang="java" />
@@ -89,7 +93,7 @@ The compiler's suggestion, `<'a>`, ties the result to both inputs. If a function
 
 ### 7. Close resources with `try`, and only there
 
-`a` and `b` were closed in reverse order because the program used `try`-with-resources. `c` was opened without it, and in this program nothing ever printed `close c`. In Rust a value is dropped when its owner goes out of scope, so `_c` was closed at the end of `main` and nobody had to remember anything.
+`a` and `b` were closed in reverse order because the program used `try`-with-resources. `c` was opened without it, and nothing ever printed `close c`. In Rust a value is dropped when its owner goes out of scope, so `_c` was closed at the end of `main` and nobody had to remember anything.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Cleanup.java"]} run="java-cleanup" lang="java" />
@@ -100,7 +104,9 @@ You write the `Drop` once, for the type ([Drop](/learn/common-traits/#drop-the-t
 
 ### 8. Expect generics to be erased
 
-At run time a `List<String>` and a `List<Integer>` were the same class (the first two lines: that is erasure). The last line is boxing, not erasure: a `List` cannot hold an `int`, so the two `1000`s became separate `Integer` objects and `==` compared references. Rust's generics are not erased: each `Vec<T>` is compiled for its own `T`, and `==` compares values.
+At run time a `List<String>` and a `List<Integer>` were the same class (the first two lines: that's erasure). The last line is boxing, not erasure: a `List` can't hold an `int`, so the two `1000`s became separate `Integer` objects and `==` compared references.
+
+Rust's generics aren't erased: each `Vec<T>` is compiled for its own `T`, and `==` compares values.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Erasure.java"]} run="java-erasure" lang="java" />
@@ -111,7 +117,7 @@ The names that `type_name` prints are for diagnostics, and its docs do not promi
 
 ### 9. Write getters, setters and `equals` by hand
 
-A plain class with private fields and getters is not equal to another one with the same numbers until you write `equals` and `hashCode`; a `record` writes them. A Rust `struct` has no equality either, and the compiler says so instead of answering `false`.
+A plain class with private fields and getters isn't equal to another one with the same numbers until you write `equals` and `hashCode`; a `record` writes them for you. A Rust `struct` has no equality either, but the compiler says so instead of quietly answering `false`.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Records.java"]} run="java-records" lang="java" />
@@ -126,7 +132,7 @@ Fields are private to their module, not to the type, so code in the same module 
 
 ### 10. Share a list between threads and add a lock later
 
-Four threads added to one `ArrayList`. `javac` did not object, and the run printed a smaller count than the 400,000 expected, or one thread died with `ArrayIndexOutOfBoundsException` (this output varies between runs). In Rust the same shape does not compile: the `Vec` moves into the first thread's closure.
+Four threads added to one `ArrayList`. `javac` didn't object, and the run printed a smaller count than the 400,000 expected, or one thread died with `ArrayIndexOutOfBoundsException` (this output varies between runs). In Rust the same shape doesn't compile: the `Vec` moves into the first thread's closure.
 
 <div class="lr-compare">
 <Files guide="for-java" dir="java" files={["Racy.java"]} run="java-racy" lang="java" />
@@ -137,11 +143,11 @@ To share it, you wrap it in `Arc<Mutex<_>>`, and the count is right:
 
 <Files guide="for-java" dir="rust" files={["src/bin/shared.rs"]} run="shared" />
 
-[Send and Sync](/learn/send-sync/) explains why safe Rust code cannot contain a data race. It does not stop deadlocks, or a wrong check-then-act across two locks ([Shared state](/learn/shared-state/#what-rust-refuses)).
+[Send and Sync](/learn/send-sync/) explains why safe Rust code can't contain a data race. It doesn't stop deadlocks, or a wrong check-then-act across two locks ([Shared state](/learn/shared-state/#what-rust-refuses)).
 
 ## Idiom by idiom
 
-Every cell was run: the Java cells in one program, the Rust cells in another. Open the box below the table to see both and what they printed. Where a program spreads a cell over several lines, the table shows it on one.
+Your everyday Java lines, in Rust. Every cell was run, Java in one program and Rust in another; the box below the table has both and what they printed. Where a program spreads a cell over several lines, the table squeezes it onto one.
 
 | # | You write in Java | In Rust | Lesson |
 | --- | --- | --- | --- |
@@ -166,7 +172,11 @@ Every cell was run: the Java cells in one program, the Rust cells in another. Op
 | 19 | `(int) 3.9` | `3.9_f64 as i32` | [Numbers and types](/learn/types/) |
 | 20 | `"x=" + n` | `format!("x={n}")` | [Printing and formatting](/learn/formatting/) |
 
-Rows 11, 17 and 18 are not exact twins. Row 11: `length()` in Java counts UTF-16 units, and Rust's `chars()` counts Unicode scalar values. Both gave 5 for `héllo`, while `len()` gave 6. Row 17: `supplyAsync` ran the work on a pool (the `17 pool` line printed `ForkJoinPool.commonPool-worker-1`), and `thread::spawn` starts an operating-system thread. Row 18: in Rust the `Mutex` owns the number, and in Java the lock is a separate object next to it.
+Three rows aren't exact twins:
+
+- **Row 11:** `length()` in Java counts UTF-16 units, and Rust's `chars()` counts Unicode scalar values. Both gave 5 for `héllo`, while `len()` gave 6.
+- **Row 17:** `supplyAsync` ran the work on a pool (the `17 pool` line printed `ForkJoinPool.commonPool-worker-1`), and `thread::spawn` starts an operating-system thread.
+- **Row 18:** in Rust the `Mutex` owns the number; in Java the lock is a separate object next to it.
 
 <details>
 <summary>The two programs behind the table</summary>
@@ -180,7 +190,7 @@ Rows 11, 17 and 18 are not exact twins. Row 11: `length()` in Java counts UTF-16
 
 ## Toolchain map
 
-Cargo is the build tool, and also the front door to the compiler, the formatter, the linter and the documentation generator. The commands below ran on a two-function project (one Java file, one Rust crate with a unit test and a doc-test).
+Maven or Gradle, `javac`, a formatter plugin, `javadoc`: on the Rust side, Cargo is the front door to all of them. The commands below ran on a two-function project (one Java file, one Rust crate with a unit test and a doc-test).
 
 | Job | Java | Rust | Run? |
 | --- | --- | --- | --- |
@@ -248,7 +258,7 @@ If you also read Kotlin or C#, the same page exists for them: [Rust for Kotlin d
 
 ## Try it yourself
 
-I ran all three in the image.
+All three were run in the image; the sessions show what you should see.
 
 1. **Fix habit 3 in two ways.** Change `let mut b = a;` to `let mut b = a.clone();` and `a` stays `["x"]`. Make `a` mutable and write `let b = &mut a;` instead, and the push through `b` shows in `a` because they are one list:
 
