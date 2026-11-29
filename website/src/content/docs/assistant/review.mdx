@@ -6,21 +6,25 @@ description: "Reviewing Rust an assistant wrote: clones, Box::leak, unwrap, RefC
 import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session } from '../../../components/guide'
 
-A function that adds milk to a shopping cart takes the cart by value, the program fails to build, and the compiler's own help suggests `cart.clone()`. Take it, and the program builds with no warning, Clippy has nothing to say, and the milk is not in the cart. That is the kind of code this page is about: Rust that compiles, sometimes without a single warning, and is still wrong or costly. Each pattern below is run for real and then fixed; how the runs were made is in the note at the end.
+A function that adds milk to a shopping cart takes the cart by value. The build fails, and the compiler's own help suggests `cart.clone()`. Take the advice and the program builds with no warning, Clippy has nothing to say, and the milk isn't in the cart.
 
-<Remember>Read a diff's signatures first. Who owns what, what a function can fail with, and where `unsafe` and `.await` appear decide most of what can go wrong. The function bodies come after.</Remember>
+That's the kind of code this page is about: Rust that compiles, sometimes without a single warning, and is still wrong or costly. Each pattern below is run for real and then fixed. If you have an assistant's diff open right now, read the table, then search the diff for the left-hand column.
 
-## In short
+<Remember>Read a diff's signatures first. Who owns what, what can fail, and where `unsafe` and `.await` show up decide most of what can go wrong. The bodies come after.</Remember>
+
+## The ten-minute version
 
 - Treat every new `.clone()`, `'static`, `Box::leak`, `Rc<RefCell<_>>` and `Arc<Mutex<_>>` as a question about ownership, and answer it before you accept the diff.
 - Find every `unwrap`, `as` cast and `let _ =` on input from outside the program, and ask what happens when it is bad.
 - In async code, look for blocking calls and for a `std` lock held across an `.await`.
-- Turn on the opt-in Clippy lints listed [below](#which-lints-are-on-by-default); most of the useful ones are off by default, and none catches the lost milk.
+- Turn on the opt-in Clippy lints listed [below](#which-lints-are-on-by-default). Most of the useful ones are off by default, and none of them catches the lost milk.
 - Check new dependencies and their features against the docs for the version in `Cargo.lock`.
 
 The [printable checklist](/assistant/checklist/) has the same points on one page, and the [starter kit](/assistant/starter/) is a project with the lints already on. [Why Rust](/start/why-rust/#when-an-assistant-writes-your-rust) gives the argument behind them in four points.
 
 ## The checklist
+
+Each row links to its run further down.
 
 | Pattern | What to look for in the diff | The fix | Where the site teaches it |
 | --- | --- | --- | --- |
@@ -35,59 +39,65 @@ The [printable checklist](/assistant/checklist/) has the same points on one page
 | [`as` casts](#as-casts-that-truncate-or-wrap) | `as u8`, `as u32`, `as usize` on values from outside | `try_from` | [Types](/learn/types/#as-casts-that-never-fail) |
 | [`&String` and `&Vec<T>` parameters](#string-and-vect-parameters) | parameter types that name the owner | `&str`, `&[T]` | [Strings](/learn/strings/), [Vectors](/learn/vectors/) |
 | [`unsafe` with no `// SAFETY:`](#unsafe-with-no-safety-comment) | any `unsafe` block | state and check the invariant, or remove `unsafe` | [`unsafe`, honestly](/learn/unsafe/) |
-| [Invented or outdated APIs](#a-method-that-does-not-exist-or-no-longer-does) | method names you have not seen, crate code in an old style | read the docs for the version in `Cargo.lock` | [Using crates](/start/using-crates/) |
+| [Invented or outdated APIs](#a-method-that-does-not-exist-or-no-longer-does) | method names you haven't seen, crate code in an old style | read the docs for the version in `Cargo.lock` | [Using crates](/start/using-crates/) |
 | [An ignored `Result`](#an-ignored-result) | `let _ =` on a call that can fail | `?`, or handle the error | [Errors](/learn/errors/#do-not-ignore-a-result) |
 | [`unwrap_or(call())`](#unwrap_or-with-a-call-in-it) | a function call inside `unwrap_or`, `or`, `map_or` | `unwrap_or_else(\|\| call())` | [Option](/learn/option/) |
 
 ## A clone that silences the borrow checker
 
-Here is the cart from the top of the page. `add_item` takes the cart by value, so `main` cannot print it afterwards, and the compiler's help offers two ways out:
+Here is the cart from the top of the page. `add_item` takes the cart by value, so `main` can't print it afterwards, and the compiler's help offers two ways out:
 
 <Files guide="assistant-review" dir="clone-error" files={["src/main.rs"]} />
 
 <Session guide="assistant-review" run="clone-error" />
 
-Both fix the error. Only one fixes the program. The last suggestion, `cart.clone()`, builds and runs, and the milk is gone:
+Both fix the error. Only one fixes the program. Take the last suggestion, `cart.clone()`, and it builds, runs, and loses the milk:
 
 <Files guide="assistant-review" dir="clone-copy" files={["src/main.rs"]} run="clone-copy" />
 
-`add_item` pushed onto the copy, which was dropped when the function returned. Clippy (the first command) is silent: the code does exactly what it says. The other suggestion, borrowing, matches what the function is for. It changes the cart, so it takes `&mut`:
+`add_item` pushed onto the copy, and the copy was dropped when the function returned. Clippy (the first command) is silent, because the code does exactly what it says.
+
+The other suggestion, borrowing, matches what the function is for. It changes the cart, so it takes `&mut`:
 
 <Files guide="assistant-review" dir="clone-fixed" files={["src/main.rs"]} run="clone-fixed" />
 
-**Why it matters.** A clone is a decision about ownership: from here on there are two values, and changes to one do not reach the other. When it is added only to make an error go away, read the code after it as if it said "copy". In a lucky case the cost is an allocation. In this case it is a lost update. [E0382](/errors/e0382/) has more examples of this error and its fixes.
+**Why it matters.** A clone is a decision about ownership: from here on there are two values, and changes to one don't reach the other. When a clone shows up only to make an error go away, read the code after it as if it said "copy". If you're lucky, the cost is an allocation. Here it's a lost update. [E0382](/errors/e0382/) has more examples of this error and its fixes.
 
 ## `'static` or `Box::leak` to end a lifetime error
 
-This parser returns a request that holds the user's name. The struct says the name is a `&'static str`, a string that lives until the program ends, which is what a string literal is and what a first draft often writes when a field needs a lifetime:
+This parser returns a request that holds the user's name. The struct says the name is a `&'static str`: a string that lives until the program ends. That's what a string literal is, and it's what a first draft often writes when a field needs a lifetime:
 
 <Files guide="assistant-review" dir="static-error" files={["src/main.rs"]} />
 
 <Session guide="assistant-review" run="static-error" />
 
-The error has no code and no suggested fix. Writing `'static` on the parameter as well (`line: &'static str`) does not end it. It moves it to the caller, because a `String` made at run time does not live until the program ends:
+The error has no code and no suggested fix. Writing `'static` on the parameter as well (`line: &'static str`) doesn't end it. It moves it to the caller, because a `String` made at run time doesn't live until the program ends:
 
 <Session guide="assistant-review" run="static-bound" />
 
-The one way to get a `&'static str` from a `String` is to never free it, and `Box::leak` does exactly that. This version builds, passes Clippy and runs. It parses 100,000 request lines and prints how many heap bytes are still allocated, counted by a small allocator in `src/heap.rs` (the same file in both versions, not shown):
+The one way to get a `&'static str` from a `String` is to never free it, and `Box::leak` does exactly that. This version builds, passes Clippy and runs. It parses 100,000 request lines and prints how many heap bytes are still allocated. (A small allocator in `src/heap.rs` does the counting; it's the same file in both versions, not shown.)
 
 <Files guide="assistant-review" dir="static-leak" files={["src/main.rs"]} run="static-leak" />
 
-Every request leaks its user name, about six bytes each, and the total grows for as long as the program runs: 581,597 bytes after 100,000 requests. The fix is the lifetime the first error was about. The request borrows from the line, so it says so with a lifetime parameter, and the count stops growing:
+Every request leaks its user name, about six bytes each, and the total grows for as long as the program runs: 581,597 bytes after 100,000 requests.
+
+The fix is the lifetime the first error was about. The request borrows from the line, so it says so with a lifetime parameter, and the count stops growing:
 
 <Files guide="assistant-review" dir="static-fixed" files={["src/main.rs"]} run="static-fixed" />
 
-**Why it matters.** `'static` is a claim that the data lives until the program ends. It is true of literals, and the [`Box::leak` docs](https://doc.rust-lang.org/std/boxed/struct.Box.html#method.leak) say the function is "mainly useful for data that lives for the remainder of the program's life". For data made per request, per line or per message, it is a leak, or, as a bound on a parameter, a refusal of every borrowed argument. When a diff adds `'static` or `Box::leak`, ask whether the data really lives that long. If not, use a lifetime parameter, or let the struct own a `String` if it must outlive its input. [Lifetimes](/learn/lifetimes/) and [Returning references](/learn/returning-references/) cover both.
+**Why it matters.** `'static` is a claim that the data lives until the program ends. That's true of literals, and the [`Box::leak` docs](https://doc.rust-lang.org/std/boxed/struct.Box.html#method.leak) say the function is "mainly useful for data that lives for the remainder of the program's life". For data made per request, per line or per message, it's a leak. As a bound on a parameter, it refuses every borrowed argument.
+
+When a diff adds `'static` or `Box::leak`, ask whether the data really lives that long. If not, use a lifetime parameter, or let the struct own a `String` if it must outlive its input. [Lifetimes](/learn/lifetimes/) and [Returning references](/learn/returning-references/) cover both.
 
 ## `unwrap` and `expect` in library code
 
-A function another part of the program calls should not decide to end the program. This one does, on the second input:
+A function another part of the program calls shouldn't decide to end the program. This one does, on the second input:
 
 <Files guide="assistant-review" dir="unwrap-panic" files={["src/main.rs"]} />
 
 <Session guide="assistant-review" run="unwrap-panic" />
 
-The run never reaches `"70000"`, which would also fail (it does not fit in a `u16`). Clippy has a lint for this, `unwrap_used`, but it is in the `restriction` group, which is off by default, so you turn it on by name:
+The run never reaches `"70000"`, which would also fail (it doesn't fit in a `u16`). Clippy has a lint for this, `unwrap_used`, but it is in the `restriction` group, which is off by default, so you turn it on by name:
 
 <Session guide="assistant-review" run="unwrap-lint" />
 
@@ -95,17 +105,17 @@ Its suggestion, `expect()`, gives a better message for the same panic. In a libr
 
 <Files guide="assistant-review" dir="unwrap-fixed" files={["src/main.rs"]} run="unwrap-fixed" />
 
-**Why it matters.** An `unwrap` is a claim that the value can never be an error. Ask what makes that true. In a test, in a short script, or right after a check the compiler cannot see, it can be a fair claim. On input from a file, a user or the network it is usually not, and [the Cloudflare outage](/start/why-rust/#when-an-assistant-writes-your-rust) is the expensive example. [Errors in real apps](/build/app-errors/) shows the `Result` types that real programs use.
+**Why it matters.** An `unwrap` is a claim that the value can never be an error. Ask what makes that true. In a test, a short script, or right after a check the compiler can't see, it can be a fair claim. On input from a file, a user or the network it usually isn't, and [the Cloudflare outage](/start/why-rust/#when-an-assistant-writes-your-rust) is the expensive example. [Errors in real apps](/build/app-errors/) shows the `Result` types that real programs use.
 
 ## `Rc<RefCell<_>>` where plain ownership works
 
-`Rc<RefCell<T>>` lets several owners share a value and change it, and it moves the borrow rules from compile time to run time. That move is the cost. Here the loop reads the messages through `borrow()` while it adds to them through `borrow_mut()`:
+`Rc<RefCell<T>>` lets several owners share a value and change it. It does that by moving the borrow rules from compile time to run time, and that move is the cost. Here the loop reads the messages through `borrow()` while it adds to them through `borrow_mut()`:
 
 <Files guide="assistant-review" dir="refcell-panic" files={["src/main.rs"]} />
 
 <Session guide="assistant-review" run="refcell-panic" />
 
-Clippy's default run is silent, and the program fails only when an urgent message arrives. Nothing in this program needs two owners. With a plain `&mut Vec<String>`, the same mistake is a compile error, with a help line that points at the fix:
+Clippy's default run is silent, and the program fails only when an urgent message arrives. Yet nothing in this program needs two owners. With a plain `&mut Vec<String>`, the same mistake is a compile error, with a help line that points at the fix:
 
 <Files guide="assistant-review" dir="refcell-plain" files={["src/main.rs"]} />
 
@@ -115,7 +125,7 @@ The fix is the one the compiler names: collect the new messages first, then add 
 
 <Files guide="assistant-review" dir="refcell-fixed" files={["src/main.rs"]} run="refcell-fixed" />
 
-**Why it matters.** Each `RefCell` trades a compile error for a possible panic. When you see `Rc<RefCell<_>>` in a diff, ask who really owns the value. If the answer is one struct or one function, plain ownership and `&mut` let the compiler do the checking. There are honest uses (a graph whose nodes are shared, a callback that changes state), and [Working with the borrow checker](/learn/borrow-checker/) describes when it is the right answer.
+**Why it matters.** Each `RefCell` trades a compile error for a possible panic. When you see `Rc<RefCell<_>>` in a diff, ask who really owns the value. If it's one struct or one function, plain ownership and `&mut` let the compiler do the checking. There are honest uses (a graph whose nodes are shared, a callback that changes state), and [Working with the borrow checker](/learn/borrow-checker/) describes when it is the right answer.
 
 ## `Arc<Mutex<_>>` where each thread could hand back its result
 
@@ -123,7 +133,9 @@ Four threads each check one file, and the results go into a vector the threads s
 
 <Files guide="assistant-review" dir="arc-mutex" files={["src/main.rs"]} run="arc-mutex" />
 
-Clippy's default run is silent, and the count is right. But four 100 ms jobs on four threads took 400 ms. In `results.lock().unwrap().push(checksum(file))`, Rust evaluates the receiver, `results.lock().unwrap()`, before the argument, so each thread takes the lock and then does its work while holding it. The threads run one at a time.
+Clippy's default run is silent, and the count is right. But four 100 ms jobs on four threads took 400 ms.
+
+Look at `results.lock().unwrap().push(checksum(file))`. Rust evaluates the receiver, `results.lock().unwrap()`, before the argument, so each thread takes the lock and then does its work while holding it. The threads run one at a time.
 
 Nothing here needs sharing. Each thread makes one result and one place collects them, so each thread can own its result and hand it back through `join`. `thread::scope` lets the threads borrow `files`, so the `Arc` goes too:
 
@@ -131,7 +143,9 @@ Nothing here needs sharing. Each thread makes one result and one place collects 
 
 The work takes 100 ms, and the results come back in the order of the files, which the shared vector never promised.
 
-**Why it matters.** `Arc<Mutex<_>>` makes code that shares state compile, so it is a common answer to "this value is moved into a thread". It costs a lock on every access, an `unwrap` for a poisoned lock, and, as here, a place where a lock can be held longer than anyone meant. Moving `checksum(file)` to its own line would fix the time and keep the design. When a diff adds one, ask whether several threads really change the value together (a cache, a shared counter). If each worker produces a part, pass ownership instead: return it from the thread, or send it on a [channel](/learn/channels/). [Threads](/learn/threads/) and [Shared state](/learn/shared-state/) show both.
+**Why it matters.** `Arc<Mutex<_>>` makes code that shares state compile, so it's a common answer to "this value is moved into a thread". It costs a lock on every access, an `unwrap` for a poisoned lock, and, as here, a place where a lock can be held longer than anyone meant. (Moving `checksum(file)` to its own line would fix the time and keep the design.)
+
+When a diff adds one, ask whether several threads really change the value together (a cache, a shared counter). If each worker produces a part, pass ownership instead: return it from the thread, or send it on a [channel](/learn/channels/). [Threads](/learn/threads/) and [Shared state](/learn/shared-state/) show both.
 
 ## A `std` Mutex guard held across `.await`
 
@@ -141,7 +155,7 @@ This handler locks a counter, adds one, and saves the new count, all while still
 
 <Session guide="assistant-review" run="mutex-spawn" />
 
-`tokio::spawn` can move a task to another thread between `.await`s, so it asks for a future that is `Send`, and a `std::sync::MutexGuard` that is alive across the `.await` is not. The error has no code; [Send and Sync](/learn/send-sync/) explains the rule, and [async basics](/learn/async-basics/#a-future-that-must-cross-threads-is-send) shows it for futures.
+`tokio::spawn` can move a task to another thread between `.await`s, so it asks for a future that is `Send`, and a `std::sync::MutexGuard` that is alive across the `.await` isn't. The error has no code; [Send and Sync](/learn/send-sync/) explains the rule, and [async basics](/learn/async-basics/#a-future-that-must-cross-threads-is-send) shows it for futures.
 
 The compiler only refuses this when the future has to be `Send`. Await the same function directly instead of spawning it, and it builds. Clippy's default run still flags it, with `await_holding_lock`:
 
@@ -151,23 +165,27 @@ The fix is to end the guard's scope before the `.await`. A block does it, and th
 
 <Files guide="assistant-review" dir="mutex-fixed" files={["src/main.rs"]} title="Rust (Tokio)" run="mutex-fixed" />
 
-**Why it matters.** A blocking lock held across an `.await` is held for as long as the awaited work takes, and every task that wants it waits. Tokio's [`Mutex` docs](https://docs.rs/tokio/1.54.1/tokio/sync/struct.Mutex.html#which-kind-of-mutex-should-you-use) say the standard-library `Mutex` is "ok and often preferred" in async code, and that their async mutex's advantage is "the ability to keep it locked across an `.await` point". So: drop the guard first, as above, or, if the lock must span the `.await`, use `tokio::sync::Mutex`. Swapping one for the other only to make the error go away is the clone pattern again.
+**Why it matters.** A blocking lock held across an `.await` stays held for as long as the awaited work takes, and every task that wants it waits.
+
+Tokio's [`Mutex` docs](https://docs.rs/tokio/1.54.1/tokio/sync/struct.Mutex.html#which-kind-of-mutex-should-you-use) say the standard-library `Mutex` is "ok and often preferred" in async code, and that their async mutex's advantage is "the ability to keep it locked across an `.await` point". So drop the guard first, as above. If the lock really must span the `.await`, use `tokio::sync::Mutex`. Swapping one for the other only to make the error go away is the clone pattern again.
 
 ## Blocking calls inside async code
 
-An `async fn` can call functions that block the thread. Neither the compiler nor Clippy (the first command below) warns about the `std::thread::sleep` here, which stands in for any slow blocking call (a large `std::fs` read, a password hash). On Tokio's single-threaded runtime the effect is easy to see: a ticker should print every 100 ms.
+An `async fn` can call functions that block the thread, and neither the compiler nor Clippy (the first command below) says a word. The `std::thread::sleep` here stands in for any slow blocking call: a large `std::fs` read, a password hash. On Tokio's single-threaded runtime the effect is easy to see. A ticker should print every 100 ms:
 
 <Files guide="assistant-review" dir="blocking" files={["src/main.rs"]} title="Rust (Tokio)" run="blocking" />
 
-Tick 2 should have come at 100 ms. It came at 350, after the report, because the report task held the only thread. On a multi-threaded runtime the effect is harder to see, but each blocked thread is one fewer for every other task. The [`spawn_blocking`](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html) docs say blocking "may prevent the executor from driving other futures forward", and that the function runs a closure "on a thread where blocking is acceptable". With it, the ticks come on time:
+Tick 2 should have come at 100 ms. It came at 350, after the report, because the report task held the only thread. On a multi-threaded runtime it's harder to see, but each blocked thread is one fewer for every other task.
+
+The [`spawn_blocking`](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html) docs say blocking "may prevent the executor from driving other futures forward", and that the function runs a closure "on a thread where blocking is acceptable". With it, the ticks come on time:
 
 <Files guide="assistant-review" dir="blocking-fixed" files={["src/main.rs"]} title="Rust (Tokio)" run="blocking-fixed" />
 
-**Why it matters.** This bug does not fail. It makes a server slow in a way that is hard to trace, because the blocked task looks fine and the tasks around it look slow. When a diff adds an `async fn`, read every call inside it: a wait should be `tokio::time::sleep`, file work `tokio::fs` or `spawn_blocking`, and heavy computation `spawn_blocking` or a thread pool ([Rayon with Tokio](/build/rayon-tokio/)).
+**Why it matters.** This bug doesn't fail. It makes a server slow in a way that's hard to trace, because the blocked task looks fine and the tasks around it look slow. When a diff adds an `async fn`, read every call inside it: a wait should be `tokio::time::sleep`, file work `tokio::fs` or `spawn_blocking`, and heavy computation `spawn_blocking` or a thread pool ([Rayon with Tokio](/build/rayon-tokio/)).
 
 ## `tokio` with every feature turned on
 
-`features = ["full"]` is the easy line to write, and the one many examples use. This page's async crate has it, and Cargo builds 20 crates, counting the project itself:
+`features = ["full"]` is the line that's quickest to write, and the one many examples use. This page's async crate has it, and Cargo builds 20 crates, counting the project itself:
 
 <Files guide="assistant-review" dir="async" files={["Cargo.toml"]} />
 
@@ -181,19 +199,21 @@ The fixed blocking program above uses a single-threaded runtime, `#[tokio::main]
 
 `mio`, `socket2`, `parking_lot`, `signal-hook-registry`, `libc` and the rest came in for features the program never calls.
 
-**Why it matters.** Each crate is code you compile, ship and keep up to date, and one more entry for [cargo-deny and cargo-audit](/assistant/guardrails/#cargo-deny-and-cargo-audit) to check. In an application, `full` is a fair choice while you find out what you need. In a library it is not yours to make: Cargo turns on every feature that any crate in the build asks for, so a library that asks for `full` gives it to every program that uses the library. Tokio's [feature flags](https://docs.rs/tokio/1.54.1/tokio/#feature-flags) list what each one turns on. [Using crates](/start/using-crates/#features-updates-and-removing) shows how features work.
+**Why it matters.** Each crate is code you compile, ship and keep up to date, and one more entry for [cargo-deny and cargo-audit](/assistant/guardrails/#cargo-deny-and-cargo-audit) to check. In an application, `full` is a fair choice while you find out what you need.
+
+In a library it isn't your choice to make. Cargo turns on every feature that any crate in the build asks for, so a library that asks for `full` gives it to every program that uses the library. Tokio's [feature flags](https://docs.rs/tokio/1.54.1/tokio/#feature-flags) list what each one turns on. [Using crates](/start/using-crates/#features-updates-and-removing) shows how features work.
 
 ## `as` casts that truncate or wrap
 
-`as` between integer types never fails. When the value does not fit, it keeps the low bits:
+`as` between integer types never fails. When the value doesn't fit, it keeps the low bits:
 
 <Files guide="assistant-review" dir="cast-wrap" files={["src/main.rs"]} run="cast-wrap" />
 
-Clippy's default run (the first command) was silent, and 300 became 44 and -1 became 255. Clippy can point at these casts, but the lints are in the `pedantic` group, off by default:
+Clippy's default run (the first command) was silent, while 300 became 44 and -1 became 255. Clippy can point at these casts, but the lints are in the `pedantic` group, which is off by default:
 
 <Session guide="assistant-review" run="cast-lint" />
 
-The fix is the one Clippy prints. `try_from` says what happens when the value does not fit:
+The fix is the one Clippy prints. `try_from` says what happens when the value doesn't fit:
 
 <Files guide="assistant-review" dir="cast-fixed" files={["src/main.rs"]} run="cast-fixed" />
 
@@ -213,7 +233,7 @@ A `&String` parameter makes a caller with a `&str` (a literal, a slice of a larg
 
 <Files guide="assistant-review" dir="ptr-arg-fixed" files={["src/main.rs"]} run="ptr-arg-fixed" />
 
-**Why it matters.** Each one is small, but signatures are what the rest of the code is written against, and a `&String` in a public function spreads `.to_string()` through every caller. The same reasoning applies to a function that takes `String` but only reads it. [Strings](/learn/strings/) and [Vectors](/learn/vectors/) explain the owned and borrowed forms.
+**Why it matters.** Each one is small, but the rest of the code is written against signatures, and a `&String` in a public function spreads `.to_string()` through every caller. The same reasoning applies to a function that takes `String` but only reads it. [Strings](/learn/strings/) and [Vectors](/learn/vectors/) explain the owned and borrowed forms.
 
 ## `unsafe` with no SAFETY comment
 
@@ -221,11 +241,13 @@ This function reads the first byte without a bounds check:
 
 <Files guide="assistant-review" dir="unsafe-bare" files={["src/main.rs"]} />
 
-It is correct for `b"hi"`. Called with an empty slice, it reads past the end: undefined behaviour, which no run can show because nothing is guaranteed about what it does. The default Clippy run (the first command) is silent. The lint for this, `undocumented_unsafe_blocks`, is in the `restriction` group, so you turn it on by name (the second command):
+It's correct for `b"hi"`. Call it with an empty slice and it reads past the end. That's undefined behaviour, which no run can show, because nothing is guaranteed about what it does.
+
+The default Clippy run (the first command) is silent. The lint for this, `undocumented_unsafe_blocks`, is in the `restriction` group, so you turn it on by name (the second command):
 
 <Session guide="assistant-review" run="unsafe-bare" />
 
-The comment is not paperwork. Writing it makes you state the condition the block depends on, and here that shows the condition is not checked. The fixed version checks it and says so. The last function does the same job in safe code, which is the better answer whenever there is one:
+The comment isn't paperwork. Writing it makes you state the condition the block depends on, and here that shows the condition isn't checked. The fixed version checks it and says so. The last function does the same job in safe code, which is the better answer whenever there is one:
 
 <Files guide="assistant-review" dir="unsafe-fixed" files={["src/main.rs"]} run="unsafe-fixed" />
 
@@ -233,23 +255,23 @@ The comment is not paperwork. Writing it makes you state the condition the block
 
 ## A method that does not exist, or no longer does
 
-Code can name a method that sounds right and is not there. Rust will not build it:
+Code can name a method that sounds right and isn't there. Rust won't build it:
 
 <Files guide="assistant-review" dir="invented" files={["src/main.rs"]} />
 
 <Session guide="assistant-review" run="invented" />
 
-Read the help line with care. It suggests `remove` because the name is similar, not because it does the same job: [`Vec::remove`](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.remove) takes an index, not a value. The method that removes by value is `retain`:
+Read the help line carefully. It suggests `remove` because the name is similar, not because it does the same job: [`Vec::remove`](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.remove) takes an index, not a value. The method that removes by value is `retain`:
 
 <Files guide="assistant-review" dir="invented-fixed" files={["src/main.rs"]} run="invented-fixed" />
 
-The same thing happens with crates whose API changed. `tokio::time::delay_for` was a real function in Tokio 0.2 ([docs.rs](https://docs.rs/tokio/0.2.25/tokio/time/fn.delay_for.html)). Tokio's [changelog](https://github.com/tokio-rs/tokio/blob/master/tokio/CHANGELOG.md) records that 0.3.0 renamed it to `sleep`. Against the Tokio 1.54.1 in this project's `Cargo.lock`:
+The same thing happens when a crate's API changes. `tokio::time::delay_for` was a real function in Tokio 0.2 ([docs.rs](https://docs.rs/tokio/0.2.25/tokio/time/fn.delay_for.html)). Tokio's [changelog](https://github.com/tokio-rs/tokio/blob/master/tokio/CHANGELOG.md) records that 0.3.0 renamed it to `sleep`. Against the Tokio 1.54.1 in this project's `Cargo.lock`:
 
 <Files guide="assistant-review" dir="outdated" files={["src/main.rs"]} title="Rust (Tokio)" />
 
 <Session guide="assistant-review" run="outdated" />
 
-**Why it matters.** These two fail loudly, which is the good case. The quiet case is a function that still exists but behaves differently, or is deprecated and only warns. When a diff uses a crate, open its docs for the version in `Cargo.lock` (docs.rs has a page for each version). [E0599](/errors/e0599/) and [E0425](/errors/e0425/) have more on the two errors.
+**Why it matters.** These two fail loudly, which is the good case. The quiet case is a function that still exists but behaves differently, or is deprecated and only warns. When a diff uses a crate, open its docs for the version in `Cargo.lock`; docs.rs has a page for each version. [E0599](/errors/e0599/) and [E0425](/errors/e0425/) have more on the two errors.
 
 ## An ignored `Result`
 
@@ -259,7 +281,7 @@ The compiler warns when a `Result` is dropped unused:
 
 <Session guide="assistant-review" run="ignored-warn" />
 
-Its help line shows how to silence it, and that is often what happens. The version with `let _ =` builds with no warning, and then reports success for a file it never wrote:
+Its help line shows how to silence it, and that's often what happens. The version with `let _ =` builds with no warning, then reports success for a file it never wrote:
 
 <Files guide="assistant-review" dir="ignored" files={["src/main.rs"]} />
 
@@ -273,11 +295,11 @@ The fix passes the error up with `?`, and the caller says what went wrong:
 
 <Files guide="assistant-review" dir="ignored-fixed" files={["src/main.rs"]} run="ignored-fixed" />
 
-**Why it matters.** `let _ =` is sometimes right, for a result you have decided you do not need. It should say so in a comment. Without one, read it as "this error was never looked at", and ask what the program does next if the call failed. Here it prints "report saved".
+**Why it matters.** `let _ =` is sometimes right, for a result you've decided you don't need, and then it should say so in a comment. Without one, read it as "nobody looked at this error", and ask what the program does next if the call failed. Here it prints "report saved".
 
 ## `unwrap_or` with a call in it
 
-The argument to `unwrap_or` is worked out before `unwrap_or` runs, whether or not it is needed. The cache below holds `theme`, and the program still reads it from disk each time:
+The argument to `unwrap_or` is worked out before `unwrap_or` runs, whether it's needed or not. The cache below holds `theme`, and the program still reads it from disk every time:
 
 <Files guide="assistant-review" dir="or-fun-call" files={["src/main.rs"]} />
 
@@ -295,19 +317,7 @@ With `unwrap_or_else`, the closure runs only when the value is missing:
 
 ## Which lints are on by default
 
-Six of the eight lints on this page are off by default. Clippy says which group turns a lint on when you enable the group, which is how the groups in the table below were checked:
-
-<Session guide="assistant-review" run="groups-pedantic" />
-
-<Session guide="assistant-review" run="groups-nursery" />
-
-<Session guide="assistant-review" run="groups-restriction-unsafe" />
-
-<Session guide="assistant-review" run="groups-restriction-unwrap" />
-
-<Session guide="assistant-review" run="groups-restriction-results" />
-
-The `restriction` run also shows why you turn those lints on one by one: the group includes lints such as `implicit_return` and `print_stdout` that ban ordinary code, and [Clippy's documentation](https://doc.rust-lang.org/clippy/) says the group "should, _emphatically_, not be enabled as a whole".
+Six of the eight lints on this page are off by default. Here they are; the runs that checked each group come after the table.
 
 | Lint | Catches | On by default? |
 | --- | --- | --- |
@@ -319,14 +329,30 @@ The `restriction` run also shows why you turn those lints on one by one: the gro
 | `undocumented_unsafe_blocks` | `unsafe` with no `// SAFETY:` comment | no, `restriction` |
 | `let_underscore_must_use` | `let _ =` on a `#[must_use]` value | no, `restriction` |
 
-None of them catches the lost clone, the leak, the `RefCell` panic, the lock held during the work or the blocking call. Those need a reader. [Guardrails](/assistant/guardrails/) shows how to turn the useful ones on for the whole project, once, in `Cargo.toml`, and run them in CI.
+When you turn on a group, Clippy says which group switched each lint on. That's how the groups above were checked:
+
+<Session guide="assistant-review" run="groups-pedantic" />
+
+<Session guide="assistant-review" run="groups-nursery" />
+
+<Session guide="assistant-review" run="groups-restriction-unsafe" />
+
+<Session guide="assistant-review" run="groups-restriction-unwrap" />
+
+<Session guide="assistant-review" run="groups-restriction-results" />
+
+The `restriction` run also shows why you turn those lints on one at a time. The group includes lints such as `implicit_return` and `print_stdout` that ban ordinary code, and [Clippy's documentation](https://doc.rust-lang.org/clippy/) says the group "should, _emphatically_, not be enabled as a whole".
+
+None of these lints catches the lost clone, the leak, the `RefCell` panic, the lock held during the work or the blocking call. Those need a reader. [Guardrails](/assistant/guardrails/) shows how to turn the useful ones on once, in `Cargo.toml`, for the whole project, and run them in CI.
 
 ## How to review a diff
+
+Five passes, in this order. The first one finds the most.
 
 1. **Read the signatures and the ownership first.** Parameter and return types, `&` versus `&mut` versus owned, every new `.clone()`, `'static`, `Box::leak`, `Rc`, `RefCell` and `Arc<Mutex<_>>`. Ask who owns each value and whether a clone was meant as a copy.
 2. **Then the error paths.** Every `unwrap`, `expect`, `let _ =`, `as` cast and index. Ask what happens on bad input, and whether the function's signature tells the caller it can fail.
 3. **Then `unsafe` and async.** Each `unsafe` block needs a true `// SAFETY:` comment, or no `unsafe`. Each `async fn` needs no blocking calls and no `std` lock held across an `.await`.
-4. **Then `Cargo.toml` and Clippy.** Check each new crate and feature against what the code uses, then run `cargo clippy` with the lints above on, and read every warning rather than silencing it with `#[allow]`.
+4. **Then `Cargo.toml` and Clippy.** Check each new crate and feature against what the code uses, then run `cargo clippy` with the lints above on, and read every warning instead of silencing it with `#[allow]`.
 5. **Then the tests.** Run them, and check that one covers the case the diff changes, including the bad input. A test written alongside the code can share its mistake, so read what it checks ([Testing](/build/testing/)).
 
 [Project: review an assistant-style first draft](/projects/assistant-review/) walks through this list on a whole program, step by step.

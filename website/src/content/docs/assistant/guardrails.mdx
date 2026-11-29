@@ -6,7 +6,9 @@ description: "Rust guardrails set once per project: Clippy lints in Cargo.toml, 
 import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session } from '../../../components/guide'
 
-A first draft of a small stock-keeping library gets eight warnings from the Clippy lints on this page, among them two `unwrap()` calls, a `todo!()` and a lock held across an `.await`, and `cargo clippy` still exits 0. Warnings do not fail a build, so an assistant that checks the exit status, or a person who skims past yellow text, moves on. This page is the settings you write once in a project so that a check like that fails, on every change, whoever or whatever wrote the code; the runs behind it are described in the note at the end.
+Run the Clippy lints on this page over a first draft of a small stock-keeping library and you get eight warnings: two `unwrap()` calls, a `todo!()`, a lock held across an `.await` and more. Then `cargo clippy` exits 0.
+
+Warnings don't fail a build. An assistant that checks the exit status moves on, and so does a person who skims past yellow text. This page is the handful of settings you write once so that a check like that fails, on every change, whoever or whatever wrote the code.
 
 <Remember>Put lint levels in `Cargo.toml` under `[lints]`, so every `cargo clippy` uses them. In CI, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`, and let a failure block the merge.</Remember>
 
@@ -15,22 +17,24 @@ A first draft of a small stock-keeping library gets eight warnings from the Clip
 - Copy the `[lints]` table and `clippy.toml` from [the short version](#the-short-version) into each project, or start from the [starter kit](/assistant/starter/), which has them already.
 - Keep lints at `warn` while you write, and add `-D warnings` in CI so nothing merges with a warning.
 - Use `#[expect(lint, reason = "...")]` instead of `#[allow]`, so an exception says why and reports itself when it is no longer needed.
-- Set `rust-version`, and build with that version in CI: declaring it does not test it.
-- Look up every crate you did not choose yourself before it goes into `Cargo.toml`.
+- Set `rust-version`, and build with that version in CI: declaring it doesn't test it.
+- Look up every crate you didn't choose yourself before it goes into `Cargo.toml`.
 
-None of these is about assistants as such. An `unwrap()` in a library is the same problem whoever typed it, but a diff that arrives quickly and reads well is easier to wave through, and a check that runs every time does not get tired. [Reviewing Rust an assistant wrote](/assistant/review/) is the other half, the reading a person does, and the [one-page checklist](/assistant/checklist/) has both on one page.
+None of this is about assistants as such. An `unwrap()` in a library is the same problem whoever typed it. But a diff that arrives quickly and reads well is easier to wave through, and a check that runs every time doesn't get tired. [Reviewing Rust an assistant wrote](/assistant/review/) is the other half, the reading a person does, and the [one-page checklist](/assistant/checklist/) has both on one page.
 
 ## Lint levels in `Cargo.toml`
 
-Clippy is Rust's linter, installed with the toolchain. Its lints come in groups. Most groups are on by default as warnings. The **restriction** group is off by default, because its lints forbid things that are fine in some code and wrong in other code; you pick the ones that fit your project. Clippy's [README](https://github.com/rust-lang/rust-clippy) describes them as "lints which prevent the use of language and library features" and says the group "should, emphatically, not be enabled as a whole": its lints "may lint against perfectly reasonable code" (checked in November 2026). Each one is a decision to make for your project.
+Clippy is Rust's linter, and it comes with the toolchain. Its lints come in groups, and most groups are on by default as warnings. The useful ones for AI-written code mostly sit in the **restriction** group, which is off by default, because its lints forbid things that are fine in some code and wrong in other code.
 
-A `[lints]` table in `Cargo.toml` sets lint levels for the package, and the Cargo Book says Cargo applies them "to the current package and not to dependencies" ([`[lints]`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)). The levels are `forbid`, `deny`, `warn` and `allow`. Lints that belong to rustc go under `[lints.rust]`, Clippy's under `[lints.clippy]`. In a workspace the same table lives in the root file as `[workspace.lints]`, and each member opts in; [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows that set-up, so this page uses a single package.
+Clippy's [README](https://github.com/rust-lang/rust-clippy) describes them as "lints which prevent the use of language and library features" and says the group "should, emphatically, not be enabled as a whole": its lints "may lint against perfectly reasonable code". So you pick them one at a time, and each one is a decision for your project.
 
-The project is a small stock-keeping library, `stock`. Its `Cargo.toml` and `clippy.toml`:
+You write those decisions in a `[lints]` table in `Cargo.toml`. The Cargo Book says Cargo applies them "to the current package and not to dependencies" ([`[lints]`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)). The levels are `forbid`, `deny`, `warn` and `allow`. Lints that belong to rustc go under `[lints.rust]`, Clippy's under `[lints.clippy]`. (In a workspace the table lives in the root file as `[workspace.lints]` and each member opts in; [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows that set-up. This page uses a single package.)
+
+Here's the project, a small stock-keeping library called `stock`, with its `Cargo.toml` and `clippy.toml`:
 
 <Files guide="assistant-guardrails" dir="rust" files={["Cargo.toml", "clippy.toml"]} />
 
-The lints, with the group and default level each one has in this toolchain, read from Clippy itself: `clippy-driver -W help` prints every lint with its default level, and every group with the lints it contains. It spells names with hyphens; in `Cargo.toml` and in attributes they use underscores. The last step asks rustc the same question about its own lint, `unsafe_code`.
+Where do those lints live, and are they on by default? Clippy can tell you: `clippy-driver -W help` prints every lint with its default level, and every group with the lints it contains. It spells names with hyphens; in `Cargo.toml` and in attributes they use underscores. The last step asks rustc the same question about its own lint, `unsafe_code`.
 
 <Session guide="assistant-guardrails" run="groups" />
 
@@ -38,18 +42,18 @@ What each one is for:
 
 - **`unsafe_code = "forbid"`** (a rustc lint, allowed by default). Most application crates need no `unsafe` at all. With `forbid`, an `unsafe` block anywhere in the crate is an error, and no attribute inside the crate can switch it back (shown below).
 - **`unwrap_used`, `expect_used`.** An `unwrap()` turns a `None` or an `Err` into a panic. That is fine in a test or a quick script and usually wrong in a library or a server. The lint makes every one visible, so each is either replaced or written down as deliberate. [Errors](/learn/errors/) shows the alternatives.
-- **`todo`, `unimplemented`.** `todo!()` compiles and panics when called. A first draft that leaves one behind builds and passes every test that does not reach it.
+- **`todo`, `unimplemented`.** `todo!()` compiles and panics when called. A first draft that leaves one behind builds and passes every test that doesn't reach it.
 - **`dbg_macro`.** `dbg!` prints to stderr. It is a debugging aid, and Clippy's help says to remove it "before committing".
 - **`clone_on_ref_ptr`.** `x.clone()` on an `Arc` or `Rc` copies a pointer and bumps a count; on a `Vec` it copies the data. The two read the same. `Arc::clone(&x)` says which one you meant.
 - **`allow_attributes_without_reason`.** Makes every `#[allow(...)]` carry a `reason = "..."`. An exception without a reason is an exception nobody can review later.
-- **`await_holding_lock`** is already a warning by default (group `suspicious`). It is on the list so that it is not lost among other warnings: a `std::sync::Mutex` guard held across an `.await`. The compiler accepts that in the code below; it refuses only when the future has to be `Send`, as with a runtime's `spawn`. [Shared state](/learn/shared-state/#holding-a-guard-too-long) explains why it hurts.
-- **`undocumented_unsafe_blocks`** is for crates that do need `unsafe`: it asks for a `// SAFETY:` comment on each block. It has its own section below, because it cannot be combined with `forbid`.
+- **`await_holding_lock`** is already a warning by default (group `suspicious`). It's on the list so it doesn't get lost among other warnings. It catches a `std::sync::Mutex` guard held across an `.await`, which the compiler accepts in the code below; it refuses only when the future has to be `Send`, as with a runtime's `spawn`. [Shared state](/learn/shared-state/#holding-a-guard-too-long) explains why it hurts.
+- **`undocumented_unsafe_blocks`** is for crates that do need `unsafe`: it asks for a `// SAFETY:` comment on each block. It has its own section below, because it can't be combined with `forbid`.
 
-`clippy.toml` holds settings for individual lints. `allow-unwrap-in-tests` and `allow-expect-in-tests` tell `unwrap_used` and `expect_used` to ignore test functions and `#[cfg(test)]` code ([Clippy configuration](https://doc.rust-lang.org/clippy/lint_configuration.html)). In a test, a panic is how a test fails, so `unwrap()` there is fine.
+`clippy.toml` holds settings for individual lints. `allow-unwrap-in-tests` and `allow-expect-in-tests` tell `unwrap_used` and `expect_used` to leave test functions and `#[cfg(test)]` code alone ([Clippy configuration](https://doc.rust-lang.org/clippy/lint_configuration.html)). In a test, a panic is how a test fails, so `unwrap()` there is fine.
 
 ### A first draft with the lints on
 
-Here is a version of the library with several habits in it. It compiles, and nothing in it is a type error:
+Here's a version of the library with several habits in it. It compiles, and nothing in it is a type error:
 
 <Files guide="assistant-guardrails" dir="bad" files={["src/lib.rs"]} />
 
@@ -57,22 +61,23 @@ Here is a version of the library with several habits in it. It compiles, and not
 
 <Session guide="assistant-guardrails" run="bad" />
 
-Eight warnings, one for each habit plus a second `unwrap()`. Two details in this output are worth knowing:
+Eight warnings, one for each habit plus a second `unwrap()`. Each ends with `requested on the command line with -W clippy::...`: Cargo turns the `[lints]` table into command-line flags for rustc and Clippy, so there's nothing else to configure. (`await_holding_lock` says `on by default` instead.)
 
-- Each warning ends with `requested on the command line with -W clippy::...`. Cargo turns the `[lints]` table into command-line flags for rustc and Clippy, so there is nothing else to configure. `await_holding_lock` instead says `on by default`.
-- The command exited 0. Warnings do not fail a build. An assistant that runs `cargo clippy` and sees a successful exit, or a person who skims past yellow text, moves on.
-
-That is why CI runs Clippy with `-D warnings`, which turns every warning into an error. `--all-targets` includes tests, examples and benchmarks as well as the library:
+And the command exited 0. That's why CI runs Clippy with `-D warnings`, which turns every warning into an error. `--all-targets` includes tests, examples and benchmarks as well as the library:
 
 <Session guide="assistant-guardrails" run="bad-ci" />
 
 Now each one fails the command, and the note says how: `-D clippy::unwrap-used implied by -D warnings`.
 
-The other way to make a lint fail is to set it to `"deny"` in `Cargo.toml`. That fails every local `cargo clippy` too, which is stricter than most people want while they are still writing. Keeping the levels at `warn` and adding `-D warnings` in CI means warnings while you work and a hard stop before merge.
+You could also set a lint to `"deny"` in `Cargo.toml`. That fails every local `cargo clippy` too, which is stricter than most people want while they're still writing. Keep the levels at `warn` and add `-D warnings` in CI, and you get warnings while you work and a hard stop before merge.
 
 ### The fixed crate
 
-The fixed library returns a `Result` with its own error type instead of panicking, subtracts with `checked_sub` (the draft's `self.counts[name] - n` overflows when `n` is too large, which the Reference says panics "when compiled in debug mode" ([overflow](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow)); `self.counts[name]` also panics on an unknown name), writes `Arc::clone(stock)`, implements `restock`, and drops the lock before the `.await`:
+The fixed library:
+
+- returns a `Result` with its own error type instead of panicking;
+- subtracts with `checked_sub`. The draft's `self.counts[name] - n` overflows when `n` is too large, which the Reference says panics "when compiled in debug mode" ([overflow](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow)), and `self.counts[name]` also panics on an unknown name;
+- writes `Arc::clone(stock)`, implements `restock`, and drops the lock before the `.await`.
 
 <Files guide="assistant-guardrails" dir="rust" files={["src/lib.rs"]} />
 
@@ -82,7 +87,7 @@ No output and exit 0: nothing to report, with tests included.
 
 ### Exceptions you mean: `#[expect]` with a reason
 
-`starter()` still calls `unwrap()`, on purpose: it parses a constant that a test also parses, so it cannot fail at run time unless the test fails first. The attribute above it records the decision:
+`starter()` still calls `unwrap()`, on purpose. It parses a constant that a test also parses, so it can't fail at run time unless the test fails first. The attribute above it records that decision:
 
 ```rust
 #[expect(
@@ -91,11 +96,11 @@ No output and exit 0: nothing to report, with tests included.
 )]
 ```
 
-`#[allow(lint)]` silences a lint. `#[expect(lint)]` silences it too, but it also checks that the lint really fires there. The Rust Reference says that if the lint is not emitted, "the `unfulfilled_lint_expectations` lint will be emitted at the attribute" ([diagnostic attributes](https://doc.rust-lang.org/reference/attributes/diagnostics.html)). So when the code changes and the exception is no longer needed, the attribute says so. Here `.unwrap()` is replaced with `.unwrap_or_default()` and Clippy runs again:
+`#[allow(lint)]` silences a lint. `#[expect(lint)]` silences it too, and also checks that the lint really fires there. The Rust Reference says that if the lint isn't emitted, "the `unfulfilled_lint_expectations` lint will be emitted at the attribute" ([diagnostic attributes](https://doc.rust-lang.org/reference/attributes/diagnostics.html)). So when the code changes and the exception isn't needed any more, the attribute tells you. Here `.unwrap()` becomes `.unwrap_or_default()` and Clippy runs again:
 
 <Session guide="assistant-guardrails" run="expect-unfulfilled" />
 
-The warning points at the attribute and repeats the reason. A stale `#[allow]` would have stayed silent. With `-D warnings`, as in CI, the same warning fails the command (the second step), so out-of-date exceptions get removed.
+The warning points at the attribute and repeats the reason. A stale `#[allow]` would have stayed silent. With `-D warnings`, as in CI, the same warning fails the command (the second step), so out-of-date exceptions get cleaned up.
 
 The `clippy.toml` settings matter in the same way. Delete the file and the three test functions' `unwrap()` and `unwrap_err()` calls are reported as well:
 
@@ -103,11 +108,13 @@ The `clippy.toml` settings matter in the same way. Delete the file and the three
 
 ### `forbid`, and crates that need `unsafe`
 
-`forbid` differs from `deny` in one way: code inside the crate cannot lower it. A function that tries to opt out with `#[allow(unsafe_code)]` is refused (error E0453), and the `unsafe` block is still reported:
+`forbid` differs from `deny` in one way: code inside the crate can't lower it. A function that tries to opt out with `#[allow(unsafe_code)]` is refused (error E0453), and the `unsafe` block is still reported:
 
 <Session guide="assistant-guardrails" run="unsafe-allow" />
 
-So a crate with `unsafe_code = "forbid"` cannot contain `unsafe`, whatever an attribute says. That is the point for crates that should have none. For a crate that needs some, leave `unsafe_code` alone and turn on `undocumented_unsafe_blocks` instead. This one has two copies of the same loop, one without a `// SAFETY:` comment:
+So a crate with `unsafe_code = "forbid"` can't contain `unsafe`, whatever an attribute says. For crates that should have none, that's the point.
+
+For a crate that needs some, leave `unsafe_code` alone and turn on `undocumented_unsafe_blocks` instead. This one has two copies of the same loop, one without a `// SAFETY:` comment:
 
 <Files guide="assistant-guardrails" dir="snippet-unsafe" files={["Cargo.toml", "src/lib.rs"]} run="unsafe" />
 
@@ -115,46 +122,54 @@ Only the block without the comment is reported. The lint checks that a comment i
 
 ## Formatting: `cargo fmt --check`
 
-rustfmt is installed with the toolchain, and `cargo fmt` rewrites files in the standard style. `cargo fmt --check` changes nothing: it prints a diff and exits with status 1 if any file would change. Here it runs on a copy of the library with two functions squeezed onto the wrong lines:
+`cargo fmt` rewrites files in the standard style; rustfmt comes with the toolchain. `cargo fmt --check` changes nothing. It prints a diff and exits with status 1 if any file would change. Here it is on a copy of the library with two functions squeezed onto the wrong lines:
 
 <Session guide="assistant-guardrails" run="fmt" />
 
-The first command fails with exit status 1, `cargo fmt` fixes both functions, and the second check passes. Formatting has nothing to do with correctness. The check is here so that a diff contains only real changes: when every contributor (and every tool) formats the same way, a review does not have to look past whitespace. Settings such as `max_width` go in `rustfmt.toml`, which [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows.
+The first command fails with exit status 1, `cargo fmt` fixes both functions, and the second check passes. Formatting has nothing to do with correctness. The check is here so a diff holds only real changes: when every contributor (and every tool) formats the same way, you don't review whitespace. Settings such as `max_width` go in `rustfmt.toml`, which [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows.
 
 ## `rust-version`: the oldest Rust you support
 
-`rust-version = "1.85"` in `[package]` declares the minimum supported Rust version (MSRV). The Cargo Book describes three effects ([rust-version](https://doc.rust-lang.org/cargo/reference/rust-version.html)): on an older toolchain Cargo stops with an error (overridable with `--ignore-rust-version`), `cargo add` prefers dependency versions that support it, and the resolver may take it into account. [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows the refusal.
+`rust-version = "1.85"` in `[package]` declares the minimum supported Rust version (MSRV). The Cargo Book describes three effects ([rust-version](https://doc.rust-lang.org/cargo/reference/rust-version.html)):
 
-What it does not do is compile your code with that old version. A one-line library with `rust-version = "1.85"` that calls `u32::is_multiple_of` shows this. Clippy warns, and `cargo build` on 1.99.1 succeeds without a word:
+- on an older toolchain Cargo stops with an error (overridable with `--ignore-rust-version`);
+- `cargo add` prefers dependency versions that support it;
+- the resolver may take it into account.
+
+ [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows the refusal.
+
+What it doesn't do is compile your code with that old version. A one-line library with `rust-version = "1.85"` that calls `u32::is_multiple_of` shows this. Clippy warns, and `cargo build` on 1.99.1 succeeds without a word:
 
 <Files guide="assistant-guardrails" dir="snippet-msrv" files={["Cargo.toml"]} />
 
 <Session guide="assistant-guardrails" run="msrv-api" />
 
-The warning is `incompatible_msrv`, which is on by default. Clippy's `msrv` setting "defaults to the `rust-version` field in `Cargo.toml`" ([Clippy configuration](https://doc.rust-lang.org/clippy/lint_configuration.html)), and Clippy also uses it the other way round, to hold back advice the declared version cannot follow. Here is the same function written as `x % 2 == 0`, first with `rust-version = "1.85"` and then `"1.90"`:
+The warning is `incompatible_msrv`, which is on by default. Clippy's `msrv` setting "defaults to the `rust-version` field in `Cargo.toml`" ([Clippy configuration](https://doc.rust-lang.org/clippy/lint_configuration.html)), and Clippy also uses it the other way round, to hold back advice the declared version can't follow. Here is the same function written as `x % 2 == 0`, first with `rust-version = "1.85"` and then `"1.90"`:
 
 <Session guide="assistant-guardrails" run="msrv-old" />
 
 <Session guide="assistant-guardrails" run="msrv-new" />
 
-With 1.85 declared, Clippy says nothing, because `is_multiple_of` does not exist yet in 1.85. With 1.90 it suggests the method. So the field is worth setting for an application too, not only for a library that others build: it keeps the linter's advice inside the versions you support. To know that the declared version really builds the code, CI has to build with it. [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) installs 1.85.0 next to the current toolchain and runs the tests with it.
+With 1.85 declared, Clippy says nothing, because `is_multiple_of` doesn't exist yet in 1.85. With 1.90 it suggests the method. So the field is worth setting for an application too, not only for a library others build: it keeps the linter's advice inside the versions you support.
+
+To know the declared version really builds the code, CI has to build with it. [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) installs 1.85.0 next to the current toolchain and runs the tests with it.
 
 ## Tests as a guardrail
 
-The lints catch shapes of code. Only tests catch wrong answers. The fixed library has three unit tests and one doc test, the example in the comment on `from_csv`, which `cargo test` compiles and runs like any other test:
+Lints catch shapes of code. Only tests catch wrong answers. The fixed library has three unit tests and one doc test, the example in the comment on `from_csv`, which `cargo test` compiles and runs like any other test:
 
 <Session guide="assistant-guardrails" run="test" />
 
 Two habits make tests a guardrail rather than a decoration:
 
 - **Run them in CI, on every change**, so a passing test suite is a condition of merging, not something someone remembers to do.
-- **Read the tests that come with generated code before trusting them.** A test written by the same author, in the same pass, as the code it tests tends to share that code's assumptions: it checks what the code does, which is not always what it should do. [Reviewing Rust an assistant wrote](/assistant/review/) has more on this.
+- **Read the tests that come with generated code before trusting them.** A test written by the same author, in the same pass, as the code it tests tends to share that code's assumptions. It checks what the code does, which isn't always what it should do. [Reviewing Rust an assistant wrote](/assistant/review/) has more on this.
 
-A doc test is worth having in a library for a second reason: it is an example that cannot fall out of date without failing. [Testing](/build/testing/) covers unit and integration tests and `assert!`, and [More testing](/further/testing-more/) covers fixtures, doc tests, property tests, snapshot tests and coverage.
+A doc test is worth having in a library for a second reason: it is an example that can't fall out of date without failing. [Testing](/build/testing/) covers unit and integration tests and `assert!`, and [More testing](/further/testing-more/) covers fixtures, doc tests, property tests, snapshot tests and coverage.
 
 ## A CI workflow
 
-These are the three commands from this page, in a GitHub Actions workflow. This file has not been run on GitHub for this page. The session after it runs the same commands, in the same order, in the runner image.
+Here are the three commands from this page as a GitHub Actions workflow you can drop into `.github/workflows/`. The file itself hasn't been run on GitHub for this page; the session after it runs the same commands, in the same order, in the runner image.
 
 <Files guide="assistant-guardrails" dir="config" files={[".github/workflows/ci.yml"]} lang="yaml" title="GitHub Actions" />
 
@@ -171,17 +186,19 @@ A CI failure only protects anything if it blocks the merge. On GitHub that is a 
 
 ## Dependencies an assistant suggests
 
-The compiler checks that your code calls a crate correctly. It cannot check that the crate is the one you meant. A suggested `Cargo.toml` line or `cargo add` command can name a crate that does not exist, or one whose name is close to a well-known crate but that belongs to someone else.
+The compiler checks that your code calls a crate correctly. It can't check that the crate is the one you meant. A suggested `Cargo.toml` line or `cargo add` command can name a crate that doesn't exist, or one whose name is close to a well-known crate but belongs to someone else.
 
-A name that does not exist is the easy case. `cargo add` asks the crates.io index and stops (this name returned "not found" from the crates.io API when checked in November 2026):
+A name that doesn't exist is the easy case. `cargo add` asks the crates.io index and stops (this name returned "not found" from the crates.io API when checked in November 2026):
 
 <Files guide="assistant-guardrails" dir="newproj" files={["Cargo.toml"]} />
 
 <Session guide="assistant-guardrails" run="add-missing" />
 
-The harder case is a name that does exist because someone registered it. A 2025 USENIX Security paper, [*We Have a Package for You!*](https://arxiv.org/abs/2406.10279), generated 576,000 code samples in two languages with 16 code-generating models and found that the packages they named included names that did not exist, at least 5.2% on average for the commercial models and 21.7% for the open-source ones. It describes this as a form of package confusion attack: an attacker can publish a package under a name that tools tend to invent, and then a suggestion that used to fail at `cargo add` succeeds. The same risk exists for lookalike names of popular crates (typosquatting), whoever types them.
+The harder case is a name that does exist because someone registered it. A 2025 USENIX Security paper, [*We Have a Package for You!*](https://arxiv.org/abs/2406.10279), generated 576,000 code samples in two languages with 16 code-generating models. The packages they named included names that didn't exist: at least 5.2% on average for the commercial models and 21.7% for the open-source ones.
 
-So before adding a crate you did not pick yourself, look at it. `cargo info` (part of Cargo) prints what the registry knows about a package: its description, licence, `rust-version`, links to documentation and repository, and its features. The command asks for a pinned version so the output stays comparable, but it still comes from the network:
+The paper describes this as a form of package confusion attack. An attacker publishes a package under a name that tools tend to invent, and a suggestion that used to fail at `cargo add` now succeeds. Lookalike names of popular crates (typosquatting) carry the same risk, whoever types them.
+
+So before adding a crate you didn't pick yourself, look at it. `cargo info` (part of Cargo) prints what the registry knows about a package: its description, licence, `rust-version`, links to documentation and repository, and its features. The command asks for a pinned version so the output stays comparable, but it still comes from the network:
 
 <Session guide="assistant-guardrails" run="info" />
 
@@ -189,7 +206,7 @@ Check that the repository link goes where you expect and that the crate is the o
 
 ### cargo-deny and cargo-audit
 
-Two tools turn dependency checks into CI steps. Neither is installed in the image this site runs on, so nothing on this page ran them; the config below is shown, not tested.
+Two tools turn dependency checks into CI steps. Neither is installed in the image this site runs on, so nothing on this page ran them. The config below is shown, not tested.
 
 **[cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit)** checks `Cargo.lock` against the RustSec Advisory Database of reported vulnerabilities. Install it with `cargo install cargo-audit` and run `cargo audit` in the project. Its README says: "Only run it on projects you trust", and that if there is no lock file it runs `cargo update --workspace` to make one.
 
@@ -197,11 +214,11 @@ Two tools turn dependency checks into CI steps. Neither is installed in the imag
 
 <Files guide="assistant-guardrails" dir="config" files={["deny.toml"]} lang="toml" />
 
-`[sources]` is the part that most directly answers the lookalike problem: with `unknown-registry` and `unknown-git` set to `deny`, a dependency from an unexpected git URL or registry fails the check. It does not stop a bad crate published on crates.io itself; that still needs a person to look. The licence list is an example: put the licences your project accepts.
+`[sources]` is the part that most directly answers the lookalike problem. With `unknown-registry` and `unknown-git` set to `deny`, a dependency from an unexpected git URL or registry fails the check. It doesn't stop a bad crate published on crates.io itself; that still needs a person to look. The licence list is an example, so put in the licences your project accepts.
 
 ## The short version
 
-For a new project, add this to `Cargo.toml`:
+Everything above, ready to paste. Add this to `Cargo.toml`:
 
 ```toml
 [package]
@@ -250,5 +267,5 @@ The code on this page was written for this site to show each pattern. It is a ty
 
 <Session guide="assistant-guardrails" run="versions" />
 
-The stock crate has no dependencies; anyhow 1.0.104 appears only in the `cargo info` run, which reads crates.io. cargo-deny and cargo-audit were not run, and the CI workflow was run as the same commands in the site's image, not on GitHub. Tool versions, documentation quotes and the crates.io lookup were checked in November 2026.
+The stock crate has no dependencies; anyhow 1.0.104 appears only in the `cargo info` run, which reads crates.io. cargo-deny and cargo-audit weren't run, and the CI workflow was run as the same commands in the site's image, not on GitHub. Tool versions, documentation quotes and the crates.io lookup were checked in November 2026.
 </Aside>
