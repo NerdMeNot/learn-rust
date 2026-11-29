@@ -1,8 +1,10 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-[Macros, attributes and naming](/learn/macros-attributes-naming/) taught you to call macros such as `println!` and `vec!`. This page is for reading the others: a `macro_rules!` block in a dependency, the `#[derive(...)]` above a struct, the `#[tokio::main]` above `main`. The aim is to open one, say what it accepts and what it becomes, and know when a function would do. Outputs: Linux on 64-bit ARM, Rust 1.99.1, a debug build.
+Sooner or later you'll open a crate's source and hit a `macro_rules!` block full of `$( $x:expr ),*`. By the end of this page you can say what it accepts and what it becomes, see the code a `#[derive]` writes, and tell when a function would have done the job.
 
-A macro runs inside the compiler. It reads the *tokens* of your call (the words, numbers and symbols of source, such as `x`, `+` or `(`) and writes new tokens in place of the call. The Book says "macros are expanded before the compiler interprets the meaning of the code" ([chapter 20.5](https://doc.rust-lang.org/book/ch20-05-macros.html)), so a macro can produce what a function cannot, such as a trait implementation.
+A macro runs inside the compiler. It reads the *tokens* of your call (the words, numbers and symbols of source, such as `x`, `+` or `(`) and writes new tokens in place of the call. The Book says "macros are expanded before the compiler interprets the meaning of the code" ([chapter 20.5](https://doc.rust-lang.org/book/ch20-05-macros.html)). That's why a macro can produce what a function can't, such as a trait implementation.
+
+Outputs are from Linux on 64-bit ARM, Rust 1.99.1, debug build.
 
 ## Four shapes of macro
 
@@ -47,7 +49,7 @@ The `$name:kind` part is a *fragment specifier*, the kind of code to capture ([a
 
 <Snippet file="fragments.rs" />
 
-`$($t:tt)*` takes any tokens and hands them on untouched, which is how `println!` passes its arguments on. Its second rule is in the std source ([macros.rs](https://doc.rust-lang.org/src/std/macros.rs.html)): `($($arg:tt)*) => {{ $crate::io::_print($crate::format_args_nl!($($arg)*)); }}`. `$crate` stands for the crate the macro was written in, so the expansion works wherever it is called.
+`$($t:tt)*` takes any tokens and hands them on untouched. That's how `println!` passes its arguments on; its second rule is in the std source ([macros.rs](https://doc.rust-lang.org/src/std/macros.rs.html)): `($($arg:tt)*) => {{ $crate::io::_print($crate::format_args_nl!($($arg)*)); }}`. `$crate` stands for the crate the macro was written in, so the expansion works wherever it is called.
 
 ### Other things you will see
 
@@ -59,15 +61,21 @@ The `$name:kind` part is a *fragment specifier*, the kind of code to capture ([a
 
 ## Seeing an expansion
 
-`rustc -Zunpretty=expanded` prints code after expansion, the `gcc -E` of Rust. Unlike `gcc -E`, only the nightly compiler accepts the flag. `RUSTC_BOOTSTRAP=1` makes the stable compiler accept it, as the program below shows. That is an escape hatch for reading code in a scratch directory: the rustc developer guide says the variable "should never be used except when bootstrapping the compiler" ([guide](https://rustc-dev-guide.rust-lang.org/building/bootstrapping/what-bootstrapping-does.html)), so keep it out of a project you ship. `cargo expand` [wraps the same flag](https://github.com/dtolnay/cargo-expand#readme); it is not installed in the runner, so it is not run. The Rust in the program is only a harness; read the output.
+When a macro puzzles you, look at what it wrote. `rustc -Zunpretty=expanded` prints code after expansion, the `gcc -E` of Rust. Unlike `gcc -E`, only the nightly compiler accepts the flag. `RUSTC_BOOTSTRAP=1` makes the stable compiler accept it, as the program below shows.
+
+That's an escape hatch for reading code in a scratch directory. The rustc developer guide says the variable "should never be used except when bootstrapping the compiler" ([guide](https://rustc-dev-guide.rust-lang.org/building/bootstrapping/what-bootstrapping-does.html)), so keep it out of a project you ship. `cargo expand` [wraps the same flag](https://github.com/dtolnay/cargo-expand#readme); it isn't installed in the runner, so it isn't run.
+
+The Rust in the program is only a harness; read the output.
 
 <Snippet file="expand.rs" />
 
-`hashmap!` became `insert` calls in a block. `sum!(1, 2, 3)` became `1 + (2 + 3)`: the second rule's `$head + sum!(...)` was expanded again for the tail. `println!` became a call to `::std::io::_print` with a [`format_args!`](/learn/formatting/#format_args-and-what-format-costs), as its rules said, and `{total}` became argument `1`.
+- `hashmap!` became `insert` calls in a block.
+- `sum!(1, 2, 3)` became `1 + (2 + 3)`: the second rule's `$head + sum!(...)` was expanded again for the tail.
+- `println!` became a call to `::std::io::_print` with a [`format_args!`](/learn/formatting/#format_args-and-what-format-costs), as its rules said, and `{total}` became argument `1`.
 
 ## Hygiene
 
-[Macros, attributes and naming](/learn/macros-attributes-naming/#writing-a-macro-macro_rules) showed that a macro's variable does not collide with the caller's. The Reference calls this "mixed-site hygiene": locals and labels belong to where the macro was written. So a macro's locals are hidden from the caller:
+[Macros, attributes and naming](/learn/macros-attributes-naming/#writing-a-macro-macro_rules) showed that a macro's variable doesn't collide with the caller's. The Reference calls this "mixed-site hygiene": locals and labels belong to where the macro was written. So a macro's locals are hidden from the caller:
 
 <Snippet file="hygiene-local.fail.rs" />
 
@@ -77,7 +85,7 @@ A function signature "must declare the number and type of parameters the functio
 
 <Snippet file="fixed-arity.fail.rs" />
 
-A function can take a slice, as `sum(&[1, 2, 3])` does. A macro makes the call itself look like a list, with a type per argument, as in `println!`. A macro also sees the code, not only its value, which gives it five powers:
+A function can take a slice, as `sum(&[1, 2, 3])` does. A macro makes the call itself look like a list, with a type per argument, as in `println!`. A macro also sees the code, not only its value. That gives it five powers:
 
 | A macro can | Shown in |
 |---|---|
@@ -99,13 +107,13 @@ A function can take a slice, as `sum(&[1, 2, 3])` does. A macro makes the call i
 
 The `return` inside `parse_or_zero!` leaves `sum_pair`, so the second call prints no "both parsed" line. For errors, `?` is the usual answer ([Errors](/learn/errors/)).
 
-The Book says macro definitions are "generally more difficult to read, understand, and maintain than function definitions". And a macro pastes your argument wherever `$x` appears, so it can run twice. A function evaluates it once:
+Those powers have a price. The Book says macro definitions are "generally more difficult to read, understand, and maintain than function definitions". And a macro pastes your argument wherever `$x` appears, so it can run twice. A function evaluates it once:
 
 <Snippet file="double-eval.rs" />
 
 ## When a macro call fails
 
-A call fits no rule, or the code the rule wrote does not compile.
+There are two ways: the call fits no rule, or the code the rule wrote doesn't compile.
 
 <Snippet file="error-semicolon.fail.rs" />
 
@@ -119,7 +127,7 @@ This one fit a rule and failed later: an ordinary type error, `E0308`, pointing 
 
 ## Why `hashmap!` uses `=>`
 
-The gotcha gave `hashmap!` a `:`. A rule with `$key:expr` cannot accept it: after an `expr` fragment only `=>`, `,` and `;` may follow ([Reference](https://doc.rust-lang.org/reference/macros-by-example.html), "follow-set ambiguity restrictions").
+The gotcha gave `hashmap!` a `:`. A rule with `$key:expr` can't accept it: after an `expr` fragment only `=>`, `,` and `;` may follow ([Reference](https://doc.rust-lang.org/reference/macros-by-example.html), "follow-set ambiguity restrictions").
 
 <Snippet file="follow-set.fail.rs" />
 
@@ -154,15 +162,19 @@ Without `--test` the expansion does not mention `adds`: test functions are not p
 
 ## Procedural macro crates
 
-A procedural macro is a Rust function that takes tokens in and returns tokens. The Reference says it "must be defined in the root of a crate with the crate type of proc-macro" and "may not be used from the crate where" it is defined; with Cargo the crate sets `proc-macro = true` under `[lib]` ([Reference](https://doc.rust-lang.org/reference/procedural-macros.html)). So it lives in a different crate from its users.
+A procedural macro is a Rust function that takes tokens in and returns tokens. It lives in a different crate from its users. The Reference says it "must be defined in the root of a crate with the crate type of proc-macro" and "may not be used from the crate where" it is defined; with Cargo the crate sets `proc-macro = true` under `[lib]` ([Reference](https://doc.rust-lang.org/reference/procedural-macros.html)).
 
-The lesson runner compiles one file, so this harness writes a two-crate workspace to a temporary folder and builds it with Cargo; the macros are in the string `SHOUT_LIB`. It needs no dependencies, because `proc_macro` ships with the compiler. One macro of each procedural kind; the attribute prints what it receives during compilation:
+The lesson runner compiles one file, so this harness writes a two-crate workspace to a temporary folder and builds it with Cargo; the macros are in the string `SHOUT_LIB`. It needs no dependencies, because `proc_macro` ships with the compiler. There's one macro of each procedural kind, and the attribute prints what it receives during compilation:
 
 <Snippet file="proc-macro.rs" />
 
-The two `attr`/`item` lines came from compile time: the attribute received `loud, times = 2` and the whole function as tokens, and returned it unchanged. The function-like macro ignored its input and wrote `answer`. The derive read the name after `struct` and wrote an `impl`. [Project structure](/further/project-structure/) covers workspaces. The Book's examples use `syn` to parse the tokens and `quote` to write them.
+- The two `attr`/`item` lines came from compile time: the attribute received `loud, times = 2` and the whole function as tokens, and returned it unchanged.
+- The function-like macro ignored its input and wrote `answer`.
+- The derive read the name after `struct` and wrote an `impl`.
 
-Two Reference facts matter when you read someone else's code. Procedural macros "are unhygienic": they act as if their output was written inline. And they have "the same security concerns that Cargo's build scripts have": a dependency with one runs code on your machine when you build. A panic in one becomes a compiler error.
+[Project structure](/further/project-structure/) covers workspaces. The Book's examples use `syn` to parse the tokens and `quote` to write them.
+
+Two Reference facts matter when you read someone else's code. Procedural macros "are unhygienic": they act as if their output was written inline. And they have "the same security concerns that Cargo's build scripts have": a dependency with one runs code on your machine when you build. (A panic in one becomes a compiler error.)
 
 ## When to write one
 
@@ -187,7 +199,9 @@ Writing one is rare. In order of preference:
 
 <Snippet file="generate.go" />
 
-The Go docs say `go generate` is "never run automatically by go build, go test, and so on", so the generated file can be read and reviewed, and goes stale if you forget to rerun it. A Rust macro's output is always current but not in your tree, hence the expansion tools above. Variadic functions do the work of `vec!`:
+The Go docs say `go generate` is "never run automatically by go build, go test, and so on", so the generated file can be read and reviewed, and goes stale if you forget to rerun it. A Rust macro's output is always current but not in your tree, hence the expansion tools above.
+
+Variadic functions do the work of `vec!`:
 
 <Snippet file="varargs.go" />
 
@@ -260,7 +274,11 @@ The C# docs say source generators "aim to enable compile time metaprogramming" (
 
 <Snippet file="dataclass.py" />
 
-The decorator and the code `@dataclass` wrote both ran while the module ran. A derive works before the program runs, so a mistake in what it writes is a compile error. An attribute macro is like a decorator that receives the item's tokens and returns replacement tokens at compile time, as `show_streams` did above. Python's [`ast`](https://docs.python.org/3/library/ast.html) module can rewrite code too, but ordinary Python has no macro stage. `*args` does what `vec!` does:
+The decorator and the code `@dataclass` wrote both ran while the module ran. A derive works before the program runs, so a mistake in what it writes is a compile error.
+
+An attribute macro is like a decorator that receives the item's tokens and returns replacement tokens at compile time, as `show_streams` did above. Python's [`ast`](https://docs.python.org/3/library/ast.html) module can rewrite code too, but ordinary Python has no macro stage.
+
+`*args` does what `vec!` does:
 
 <Snippet file="varargs.py" />
 
@@ -274,7 +292,9 @@ The decorator and the code `@dataclass` wrote both ran while the module ran. A d
 | a Babel plugin or TypeScript transformer | A procedural macro crate |
 | a decorator | Looks like an attribute macro, but runs when the program runs |
 
-TypeScript does not have macros. The nearest mechanism is a Babel plugin: Babel says "code transformations are enabled by applying plugins ... to your configuration file" ([plugins](https://babeljs.io/docs/plugins)), so it is set up for the whole build, while a procedural macro runs only where the code names it. Babel is not run here. Decorators, the nearer syntax, run when the program runs, at the `class` statement:
+TypeScript doesn't have macros. The nearest mechanism is a Babel plugin: Babel says "code transformations are enabled by applying plugins ... to your configuration file" ([plugins](https://babeljs.io/docs/plugins)), so it's set up for the whole build, while a procedural macro runs only where the code names it. Babel isn't run here.
+
+Decorators, the nearer syntax, run when the program runs, at the `class` statement:
 
 <Snippet file="decorator-runs.ts" />
 
@@ -297,7 +317,9 @@ A rest parameter does what `vec!` does:
 
 <Snippet file="gcc-e.c" />
 
-The preprocessor substitutes tokens before the compiler parses anything, so it cannot know that `1 + 2` is one expression: `SQUARE(1 + 2)` became `1 + 2 * 1 + 2`, which is 5 ([the earlier lesson](/learn/macros-attributes-naming/#writing-a-macro-macro_rules) runs it). The parentheses of `((x) * (x))` fix that, but not the double evaluation. A `macro_rules!` macro works on parsed pieces such as `$x:expr`, so `1 + 2` stays one expression. The GCC manual covers [stringizing](https://gcc.gnu.org/onlinedocs/cpp/Stringizing.html) and [variadic macros](https://gcc.gnu.org/onlinedocs/cpp/Variadic-Macros.html).
+The preprocessor substitutes tokens before the compiler parses anything, so it can't know that `1 + 2` is one expression: `SQUARE(1 + 2)` became `1 + 2 * 1 + 2`, which is 5 ([the earlier lesson](/learn/macros-attributes-naming/#writing-a-macro-macro_rules) runs it). The parentheses of `((x) * (x))` fix that, but not the double evaluation.
+
+A `macro_rules!` macro works on parsed pieces such as `$x:expr`, so `1 + 2` stays one expression. The GCC manual covers [stringizing](https://gcc.gnu.org/onlinedocs/cpp/Stringizing.html) and [variadic macros](https://gcc.gnu.org/onlinedocs/cpp/Variadic-Macros.html).
 
 </ForLang>
 

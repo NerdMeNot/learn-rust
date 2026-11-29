@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs come from Linux on 64-bit ARM, Rust 1.99.1, debug build. Every program on this page that makes files puts them under `std::env::temp_dir()` and deletes them. The runner gives a program an empty standard input. A few programs read `/proc` or use a Unix-only API; they say so.
+Reading a file in Rust takes one line. The trouble is in what that line doesn't tell you: the error doesn't name the path, a dropped `BufWriter` can't report a failed write, and joining a path onto a base directory can throw the base away. This page starts with the one-liners and then goes after those.
+
+Outputs are from Linux on 64-bit ARM, Rust 1.99.1, debug build. Programs that make files put them under `std::env::temp_dir()` and delete them. The runner gives a program an empty standard input. A few programs read `/proc` or use a Unix-only API; they say so.
 
 ## Whole files in one call
 
@@ -8,35 +10,48 @@ Outputs come from Linux on 64-bit ARM, Rust 1.99.1, debug build. Every program o
 
 <Snippet file="whole-file.rs" />
 
-Both read the whole file into memory: fine for a config file or short input you need whole. For a file you do not control (an upload, a log), read pieces with a `BufReader` (below), one line or buffer at a time.
+Both read the whole file into memory. That's fine for a config file or short input you need whole. For a file you don't control (an upload, a log), read pieces with a `BufReader` (below), one line or buffer at a time.
 
 ## Errors: `io::Error` and `ErrorKind`
 
-Almost every call that touches the disk returns `io::Result<T>`, which is `Result<T, io::Error>` ([Errors](/learn/errors/) covers `Result`, `?` and `Box<dyn Error>`). `Path::exists`, `is_file` and `is_dir` are the exceptions: they return `bool` and hide the error. The `Display` text comes from the operating system, `kind()` gives a portable `ErrorKind`, and `raw_os_error()` the OS number. `ErrorKind` is `#[non_exhaustive]`, so a `match` needs a wildcard arm ([docs](https://doc.rust-lang.org/std/io/enum.ErrorKind.html)).
+Almost every call that touches the disk returns `io::Result<T>`, which is `Result<T, io::Error>` ([Errors](/learn/errors/) covers `Result`, `?` and `Box<dyn Error>`). `Path::exists`, `is_file` and `is_dir` are the exceptions: they return `bool` and hide the error.
+
+An `io::Error` gives you three things. The `Display` text comes from the operating system, `kind()` gives a portable `ErrorKind`, and `raw_os_error()` the OS number. `ErrorKind` is `#[non_exhaustive]`, so a `match` needs a wildcard arm ([docs](https://doc.rust-lang.org/std/io/enum.ErrorKind.html)).
 
 <Snippet file="not-found.rs" />
 
-The message does not name the path; add it where you know it. [The translating section](#translating-from-what-you-know) runs the other languages: Go, Java, Kotlin, C#, Python, Node and C++'s `<filesystem>` put the path in the message, and C's `strerror` does not.
+Notice what's missing: the message doesn't name the path. Add it where you know it. [The translating section](#translating-from-what-you-know) runs the other languages: Go, Java, Kotlin, C#, Python, Node and C++'s `<filesystem>` put the path in the message, and C's `strerror` doesn't.
 
-`read_to_string` refuses bytes that are not UTF-8 with `InvalidData`; the docs use that exact case as the example. Read the bytes with `fs::read` and decode them yourself, or decide per line. On 1.99.1 `lines()` reports the bad line as an `Err` and then carries on, but the docs promise only the error.
+`read_to_string` refuses bytes that aren't UTF-8 with `InvalidData`; the docs use that exact case as the example. Read the bytes with `fs::read` and decode them yourself, or decide per line. On 1.99.1 `lines()` reports the bad line as an `Err` and then carries on, but the docs promise only the error.
 
 <Snippet file="invalid-utf8.rs" />
 
 ## Opening a file: `File`, `OpenOptions` and closing
 
-`File::open` opens for reading, `File::create` for writing (creating or emptying the file). Anything else goes through `OpenOptions`, a builder: `append`, `create_new`, `read(true).write(true)` for both. On Unix `mode` sets the permission bits of a new file (the umask can remove bits) and `fs::set_permissions` changes them later. The [`create_new` docs](https://doc.rust-lang.org/std/fs/struct.OpenOptions.html#method.create_new) call it "atomic": the check and the creation are one step, so no other process can create the file in between (a TOCTOU race, time-of-check to time-of-use). Checking `Path::exists` and then creating is the weaker pattern.
+`File::open` opens for reading, `File::create` for writing (creating or emptying the file). Anything else goes through `OpenOptions`, a builder: `append`, `create_new`, `read(true).write(true)` for both. On Unix `mode` sets the permission bits of a new file (the umask can remove bits) and `fs::set_permissions` changes them later.
+
+Prefer `create_new` to "check, then create". The [`create_new` docs](https://doc.rust-lang.org/std/fs/struct.OpenOptions.html#method.create_new) call it "atomic": the check and the creation are one step, so no other process can create the file in between (a TOCTOU race, time-of-check to time-of-use). Checking `Path::exists` and then creating is the weaker pattern.
 
 <Snippet file="open-options.rs" />
 
-There is no `close`. The [`File` docs](https://doc.rust-lang.org/std/fs/struct.File.html) say: "Files are automatically closed when they go out of scope." A `File` owns an operating-system handle, and its `Drop` ([Common traits](/learn/common-traits/)) closes it. On Unix the operating system numbers each open file with a **file descriptor**. This program counts the process's descriptors through `/proc/self/fd` (Linux):
+There's no `close`. The [`File` docs](https://doc.rust-lang.org/std/fs/struct.File.html) say: "Files are automatically closed when they go out of scope." A `File` owns an operating-system handle, and its `Drop` ([Common traits](/learn/common-traits/)) closes it.
+
+On Unix the operating system numbers each open file with a **file descriptor**. This program counts the process's descriptors through `/proc/self/fd` (Linux):
 
 <Snippet file="drop-closes.rs" />
 
-`mem::forget` takes a value and never runs its `Drop`, so the descriptor stays open: closing is `Drop`, nothing more. The docs warn: "Errors detected on closing are ignored by the implementation of `Drop`. Use the method `sync_all` if these errors must be manually handled." The [`BufWriter` section](#what-a-bufwriter-buys-counted) runs a failure that a drop hides.
+`mem::forget` takes a value and never runs its `Drop`, so the descriptor stays open: closing is `Drop`, nothing more. That has a cost, and the docs warn about it: "Errors detected on closing are ignored by the implementation of `Drop`. Use the method `sync_all` if these errors must be manually handled." The [`BufWriter` section](#what-a-bufwriter-buys-counted) runs a failure that a drop hides.
 
 ## `Read`, `Write`, `BufRead` and `Seek`
 
-These traits are what `std::io` is for: code that does not care where bytes come from. `Read` takes bytes out, `Write` puts bytes in, `BufRead` adds `lines` and friends to a reader that keeps a buffer, and `Seek` moves the position. Each type implements the ones that fit it:
+These traits are what `std::io` is for: code that doesn't care where bytes come from.
+
+- `Read` takes bytes out.
+- `Write` puts bytes in.
+- `BufRead` adds `lines` and friends to a reader that keeps a buffer.
+- `Seek` moves the position.
+
+Each type implements the ones that fit it:
 
 | Type | `Read` | `Write` | `BufRead` | `Seek` |
 |---|---|---|---|---|
@@ -48,7 +63,7 @@ These traits are what `std::io` is for: code that does not care where bytes come
 | `Stdin` / `StdinLock` | yes / yes | no | no / yes | no |
 | `Stdout` | no | yes | no | no |
 
-A bare `File` has no buffer, so it is not a `BufRead`: `File::open(p)?.lines()` does not compile; wrap it in a `BufReader`. A function written against the traits ([Traits](/learn/traits/), [Generics](/learn/generics/)) serves every source, and a test needs no disk:
+A bare `File` has no buffer, so it isn't a `BufRead`: `File::open(p)?.lines()` doesn't compile, so wrap it in a `BufReader`. The payoff of the traits: a function written against them ([Traits](/learn/traits/), [Generics](/learn/generics/)) serves every source, and a test needs no disk:
 
 <Snippet file="traits.rs" />
 
@@ -62,7 +77,9 @@ Those methods exist only where the trait is imported (the gotcha above). `Seek` 
 
 ## Lines and line endings
 
-`BufReader::new(file).lines()` is the everyday way to read line by line. Its items are `io::Result<String>`, and the [docs](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.lines) say each string has no `\n` or `\r\n` at the end. `read_line` appends to a `String` you own, keeps the ending, and returns `Ok(0)` at the end of the input. Nothing translates endings on Linux. Splitting on `\n` yourself leaves the `\r` on Windows lines, a last line without a newline is still a line, and a lone `\r` is not a break.
+`BufReader::new(file).lines()` is the everyday way to read line by line. Its items are `io::Result<String>`, and the [docs](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.lines) say each string has no `\n` or `\r\n` at the end. `read_line` appends to a `String` you own, keeps the ending, and returns `Ok(0)` at the end of the input.
+
+Nothing translates endings on Linux. Splitting on `\n` yourself leaves the `\r` on Windows lines. A last line without a newline is still a line, and a lone `\r` isn't a break.
 
 <Snippet file="line-endings.rs" />
 
@@ -72,7 +89,13 @@ A `Path` is to a `PathBuf` what a `&str` is to a `String`: a borrowed view and i
 
 <Snippet file="paths.rs" />
 
-Three things to remember. `extension` is only the last part (`gz`, not `tar.gz`), without the dot, and a name that only starts with a dot has none ([docs](https://doc.rust-lang.org/std/path/struct.Path.html#method.extension)). `join` with an absolute path replaces everything before it: the [docs](https://doc.rust-lang.org/std/path/struct.Path.html#method.join) say "If `path` is absolute, it replaces the current path." And `components` keeps `..`. A base directory plus user input is therefore not a sandbox.
+Three things to remember:
+
+- `extension` is only the last part (`gz`, not `tar.gz`), without the dot, and a name that only starts with a dot has none ([docs](https://doc.rust-lang.org/std/path/struct.Path.html#method.extension)).
+- `join` with an absolute path replaces everything before it: the [docs](https://doc.rust-lang.org/std/path/struct.Path.html#method.join) say "If `path` is absolute, it replaces the current path."
+- `components` keeps `..`.
+
+So a base directory plus user input is not a sandbox.
 
 ## Directories, metadata and symlinks
 
@@ -94,11 +117,13 @@ A symlink is a file that holds a path. `metadata` and `exists` follow it, `symli
 
 ## Standard output, standard input and `flush`
 
-`print!` and `println!` write to `Stdout`, which keeps a buffer. The [docs](https://doc.rust-lang.org/std/io/struct.Stdout.html) say it is line-buffered "when connected to a terminal", so `print!` without a newline may sit in the buffer and a prompt needs `flush`. This program runs itself twice with its output sent to a file (the runner's own is a terminal) and counts write calls:
+Your prompt didn't show up? `print!` and `println!` write to `Stdout`, which keeps a buffer. The [docs](https://doc.rust-lang.org/std/io/struct.Stdout.html) say it's line-buffered "when connected to a terminal", so `print!` without a newline may sit in the buffer, and a prompt needs `flush`.
+
+This program runs itself twice with its output sent to a file (the runner's own is a terminal) and counts write calls:
 
 <Snippet file="stdout-redirect.rs" />
 
-On 1.99.1 every `println!` made its own write call even to a file. The docs promise only the terminal case, so do not depend on either behaviour. <ForLang only="c cpp">C's stdio switches to full buffering when output is redirected, so `printf` made two write calls for the same 1,000 lines, three with the final flush (`buffering.c`, below); do not assume the same here.</ForLang> Many lines to a file or pipe want `stdout().lock()` in a `BufWriter`, flushed at the end.
+On 1.99.1 every `println!` made its own write call, even to a file. The docs promise only the terminal case, so don't depend on either behaviour. <ForLang only="c cpp">C's stdio switches to full buffering when output is redirected, so `printf` made two write calls for the same 1,000 lines, three with the final flush (`buffering.c`, below); do not assume the same here.</ForLang> Many lines to a file or pipe want `stdout().lock()` in a `BufWriter`, flushed at the end.
 
 `io::stdin().read_line(&mut s)` reads one line, newline included, and `io::stdin().lines()` iterates over the rest. The runner's empty input makes `read_line` return `Ok(0)`.
 
@@ -108,7 +133,7 @@ On 1.99.1 every `println!` made its own write call even to a file. The docs prom
 
 ## What a `BufWriter` buys, counted
 
-The `File` docs say it "does not buffer reads and writes", so every `write` on it is a request to the operating system, a **system call**. This program counts the write system calls the process makes, read from `/proc/self/io` (Linux only), for 1,000 lines, first straight into a `File` and then through a `BufWriter`. `File::flush` has nothing to empty (the docs call it "currently a no-op") and made none:
+The `File` docs say it "does not buffer reads and writes", so every `write` on it is a request to the operating system, a **system call**. This program counts the write system calls the process makes for 1,000 lines, first straight into a `File` and then through a `BufWriter` (read from `/proc/self/io`, Linux only). `File::flush` has nothing to empty (the docs call it "currently a no-op") and made none:
 
 <Snippet file="syscalls.rs" />
 
@@ -116,19 +141,21 @@ The `File` docs say it "does not buffer reads and writes", so every `write` on i
 
 <Snippet file="buffering.rs" />
 
-It flushes on drop, but that flush has nowhere to report an error: "It is critical to call `flush` before `BufWriter<W>` is dropped." `/dev/full`, a Linux device that refuses every byte, stands in for a full disk. Without `flush()?` the first function reports success:
+Here's the trap. It flushes on drop, but that flush has nowhere to report an error: "It is critical to call `flush` before `BufWriter<W>` is dropped." `/dev/full`, a Linux device that refuses every byte, stands in for a full disk. Without `flush()?` the first function reports success:
 
 <Snippet file="close-errors.rs" />
 
 ## `read` and `write` can do less than you asked
 
-`Read::read` fills at most the buffer and returns how many bytes it wrote; for a non-empty buffer, `0` means the end of the input. `Write::write` may accept fewer bytes than offered. `read_to_string`, `read_to_end`, `read_exact` and `write_all` loop until done, or fail; ignoring `write`'s count can lose data, so use `write_all` or `writeln!`.
+`Read::read` fills at most the buffer and returns how many bytes it wrote; for a non-empty buffer, `0` means the end of the input. `Write::write` may accept fewer bytes than offered. Ignoring `write`'s count can lose data.
+
+`read_to_string`, `read_to_end`, `read_exact` and `write_all` loop until done, or fail. Use `write_all` or `writeln!`.
 
 <Snippet file="short-io.rs" />
 
 ## Why a path is not a `String`
 
-On Linux a file name is any bytes except `/` and NUL, so it need not be UTF-8. Names are `OsStr` and `OsString` (`Path` and `PathBuf` wrap them). `to_str` returns an `Option`, `to_string_lossy` replaces bad bytes, and `display()` prints a path. The type tells you when a name is not text.
+On Linux a file name is any bytes except `/` and NUL, so it needn't be UTF-8. Names are `OsStr` and `OsString` (`Path` and `PathBuf` wrap them). `to_str` returns an `Option`, `to_string_lossy` replaces bad bytes, and `display()` prints a path. The type tells you when a name isn't text.
 
 <Snippet file="osstr.rs" />
 
@@ -140,7 +167,9 @@ On Linux a file name is any bytes except `/` and NUL, so it need not be UTF-8. N
 
 ## Replacing a file safely
 
-`fs::write` empties the file first, so a crash mid-write leaves half a file. The usual idiom writes a temporary file in the same directory and renames it over the target. The `rename` [docs](https://doc.rust-lang.org/std/fs/fn.rename.html) say it replaces `to` and "will not work" on a different mount point, so the temporary file goes next to the target. `sync_all` asks the OS to flush the data first, and `create_new` keeps the code from overwriting a file that is not its own.
+`fs::write` empties the file first, so a crash mid-write leaves half a file. The usual idiom writes a temporary file in the same directory and renames it over the target.
+
+Why the same directory? The `rename` [docs](https://doc.rust-lang.org/std/fs/fn.rename.html) say it replaces `to` and "will not work" on a different mount point. `sync_all` asks the OS to flush the data first, and `create_new` keeps the code from overwriting a file that isn't its own.
 
 <Snippet file="atomic-write.rs" />
 
@@ -157,7 +186,11 @@ This run shows the result and the clean-up on failure, not a power cut or a cras
 All of `std::fs` blocks the thread; async file I/O comes from a runtime ([Async basics](/learn/async-basics/), [Tokio](/build/tokio/)).
 
 <ForLang only="go">
-`os.ReadFile` plus `string()` accepts any bytes (the output shows `utf8.Valid: false` and no error); `read_to_string` checks. `bufio.Scanner` stops at a line over 64 KiB unless you call `sc.Buffer`, a deliberate guard; `bufio.Reader.ReadString('\n')`, like `lines()`, has no cap and reads one huge line whole into memory. An `os.File` is unbuffered, like a Rust `File`. `f.Close()` returns an error that `defer f.Close()` usually drops, and a dropped `File` cannot report one: after writing, call `sync_all()?`.
+`os.ReadFile` plus `string()` accepts any bytes (the output shows `utf8.Valid: false` and no error); `read_to_string` checks.
+
+`bufio.Scanner` stops at a line over 64 KiB unless you call `sc.Buffer`, a deliberate guard. `bufio.Reader.ReadString('\n')`, like `lines()`, has no cap and reads one huge line whole into memory.
+
+An `os.File` is unbuffered, like a Rust `File`. `f.Close()` returns an error that `defer f.Close()` usually drops, and a dropped `File` can't report one: after writing, call `sync_all()?`.
 
 <Snippet file="files.go" />
 
@@ -210,7 +243,13 @@ In Rust the scope closes the file, not a keyword. One difference matters when yo
 <ForLang only="python">
 <Snippet file="files.py" />
 
-Text mode translates line endings unless you pass `newline=''`; Rust's `read_to_string` does not. `for line in f` keeps each `\n`, but `lines()` strips it (`read_line` keeps it). `read_text` takes `encoding=`; Rust reads UTF-8 only, and a bad byte is an `io::Error` of kind `InvalidData`, not a `UnicodeDecodeError`. `open()` buffers (1 write call for 1,000 writes, before the close); a Rust `File` does not, so wrap it in a `BufWriter`. `Path.suffix` keeps the dot where `extension` has none, and `pathlib`'s `/` with an absolute path replaces, like `join`.
+What changes for you:
+
+- Text mode translates line endings unless you pass `newline=''`; Rust's `read_to_string` doesn't.
+- `for line in f` keeps each `\n`, but `lines()` strips it (`read_line` keeps it).
+- `read_text` takes `encoding=`; Rust reads UTF-8 only, and a bad byte is an `io::Error` of kind `InvalidData`, not a `UnicodeDecodeError`.
+- `open()` buffers (1 write call for 1,000 writes, before the close); a Rust `File` doesn't, so wrap it in a `BufWriter`.
+- `Path.suffix` keeps the dot where `extension` has none, and `pathlib`'s `/` with an absolute path replaces, like `join`.
 
 | In Python | In Rust |
 |---|---|
@@ -224,7 +263,9 @@ Text mode translates line endings unless you pass `newline=''`; Rust's `read_to_
 <ForLang only="typescript">
 <Snippet file="files.ts" />
 
-`readFileSync(p, "utf8")` replaces bad bytes with U+FFFD and does not throw. Node's message names the path; Rust's does not. `path.join` concatenates where `path.resolve` and Rust's `join` replace. Rust's `std::fs` blocks, like the `*Sync` calls. `fs/promises` runs the same blocking calls on libuv's thread pool, off the event loop, and `tokio::fs` does so on `spawn_blocking`'s pool ([Node](https://nodejs.org/api/fs.html#promises-api), [Tokio](https://docs.rs/tokio/latest/tokio/fs/index.html) docs): non-blocking files come from a runtime, not `std`.
+`readFileSync(p, "utf8")` replaces bad bytes with U+FFFD and doesn't throw. Node's message names the path; Rust's doesn't. `path.join` concatenates where `path.resolve` and Rust's `join` replace.
+
+Rust's `std::fs` blocks, like the `*Sync` calls. `fs/promises` runs the same blocking calls on libuv's thread pool, off the event loop, and `tokio::fs` does so on `spawn_blocking`'s pool ([Node](https://nodejs.org/api/fs.html#promises-api), [Tokio](https://docs.rs/tokio/latest/tokio/fs/index.html) docs): non-blocking files come from a runtime, not `std`.
 
 | In TypeScript | In Rust |
 |---|---|
@@ -275,7 +316,9 @@ Write `stats(reader, limit)`: count the lines, the blank lines and the longest l
 </Exercise>
 
 <Exercise name="save-with" title="Replace a file without ever showing half of it">
-Write `save_with(path, fill)`: create a temporary file next to `path` with `create_new` (another name if one is taken), let `fill` write into it, then rename it over `path`. The checks look at the directory while `fill` runs, keep a reader open from before the save, make `fill` fail half way, put a file that is not yours where `settings.txt.tmp` would go, and use a missing directory. A thread opens the target in a loop through 500 saves, so removing the file before the rename fails (by chance, not certainly; a correct solution never trips it). Writing into the target, a temporary file elsewhere, a leftover and a fixed temporary name also fail.
+Write `save_with(path, fill)`: create a temporary file next to `path` with `create_new` (another name if one is taken), let `fill` write into it, then rename it over `path`.
+
+The checks look at the directory while `fill` runs, keep a reader open from before the save, make `fill` fail half way, put a file that isn't yours where `settings.txt.tmp` would go, and use a missing directory. A thread opens the target in a loop through 500 saves, so removing the file before the rename fails (by chance, not certainly; a correct solution never trips it). Writing into the target, a temporary file elsewhere, a leftover and a fixed temporary name also fail.
 </Exercise>
 
 <Exercise name="by-extension" title="Group a directory by extension">
