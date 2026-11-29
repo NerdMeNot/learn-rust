@@ -1,6 +1,69 @@
 # Project: a money library
+#
+# rust/      the library (src/), its tests (tests/api.rs, tests/properties.rs), the examples the
+#            page runs (examples/floats.rs, cents.rs, i32-cents.rs) and consumer/, a second package
+# compare/   the float runs in Python and Go
+# fixes/     files swapped in for one session: wrong versions, later versions, a caller's mistakes
 name: tinymoney
 sessions:
+  # Money as f64, in Rust, Python and Go: the same IEEE 754 doubles give the same wrong cents.
+  floats:
+    dir: rust
+    steps:
+      - cmd: cargo run -q --example floats
+  floats-python:
+    dir: compare
+    steps:
+      - cmd: python3 floats.py
+  floats-go:
+    dir: compare
+    steps:
+      - cmd: go run floats.go
+  # The same sums in whole cents.
+  cents:
+    dir: rust
+    steps:
+      - cmd: cargo run -q --example cents
+  # One newtype per currency: adding dollars to euros does not compile.
+  typed:
+    dir: rust
+    overlay:
+      consumer/src/main.rs: fixes/typed-currency.rs
+    steps:
+      - cmd: cargo build -p consumer
+        expect: fail
+  # Cents in an i32: a debug build panics, a release build wraps.
+  overflow:
+    dir: rust
+    steps:
+      - cmd: |-
+          cargo run -q --example i32-cents 2>&1 | sed -E 's/\([0-9]+\) panicked/(N) panicked/'; exit ${PIPESTATUS[0]}
+        show: '$ cargo run -q --example i32-cents    # thread id masked'
+        expect: fail
+      - cmd: cargo run -q --release --example i32-cents
+  # split with / and %: every example test passes, and proptest finds the case they missed.
+  split-naive:
+    dir: rust
+    overlay:
+      src/money.rs: fixes/split-naive.rs
+    steps:
+      - cmd: sed -n '/pub fn split/,/^    }/p' src/money.rs
+      - cmd: cargo test --test api 2>&1 | grep -E '^test .*split|^test (a_hundred|small)|test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test --test api    # the split tests and the result; timing replaced by X.XXs'
+      - cmd: |-
+          cargo test --test properties > out.txt 2>&1; status=$?; grep -E "^test |Test failed|left:|right:|minimal failing input|Saving|test result" out.txt | sed -E "s/finished in [0-9.]+s/finished in X.XXs/; s#/home/you/tinymoney/##; s#/tmp/job/session/##"; exit $status
+        show: '$ cargo test --test properties    # the lines about the result; timing replaced by X.XXs'
+        expect: fail
+  # The fix: Euclidean division. The same properties pass.
+  split-fixed:
+    dir: rust
+    overlay:
+      old/money.rs: fixes/split-naive.rs
+    steps:
+      - cmd: diff --label before --label after -u old/money.rs src/money.rs; true
+        show: '$ diff -u before after    # src/money.rs'
+      - cmd: cargo test --test properties 2>&1 | grep -E '^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'
+        show: '$ cargo test --test properties    # timing replaced by X.XXs'
   # The tests: unit tests in the modules, tests/api.rs through the public API, and the doc tests.
   # --test-threads=1 only keeps the order of the lines fixed. raw: keep the "Running" headers that mark the three groups.
   test:

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::num::NonZeroU32;
 
 use crate::{Amount, Currency, Error, Rounding};
 
@@ -148,6 +149,36 @@ impl Money {
         let minor = i64::try_from(rounding.divide(scaled, 100)).map_err(|_| Error::Overflow)?;
         Ok(Money::new(Amount::from_minor(minor), self.currency))
     }
+
+    /// Shares this amount out into `parts` amounts that add up to it exactly.
+    ///
+    /// The shares differ by at most one minor unit, and the larger ones come
+    /// first. `parts` is a [`NonZeroU32`], so splitting into nothing cannot be
+    /// asked for.
+    ///
+    /// ```
+    /// use std::num::NonZeroU32;
+    /// use tinymoney::{Currency, Error, Money};
+    ///
+    /// let bill = Money::parse("100", Currency::Usd)?;
+    /// let shares = bill.split(NonZeroU32::new(3).unwrap());
+    /// let shown: Vec<String> = shares.iter().map(|m| m.to_string()).collect();
+    /// assert_eq!(shown, ["USD 33.34", "USD 33.33", "USD 33.33"]);
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn split(self, parts: NonZeroU32) -> Vec<Money> {
+        let n = i64::from(parts.get());
+        let total = self.amount.minor();
+        // Euclidean division: the remainder is never negative, even for a refund.
+        let base = total.div_euclid(n);
+        let left_over = total.rem_euclid(n);
+        (0..n)
+            .map(|i| {
+                let share = base + i64::from(i < left_over);
+                Money::new(Amount::from_minor(share), self.currency)
+            })
+            .collect()
+    }
 }
 
 impl fmt::Display for Money {
@@ -221,10 +252,22 @@ mod tests {
         assert_eq!(minor("-9223372036854775808", Currency::Jpy), Ok(i64::MIN));
         assert_eq!(minor("9223372036854775807", Currency::Jpy), Ok(i64::MAX));
         // One past either end is still an error.
-        assert_eq!(minor("-92233720368547758.09", Currency::Usd), Err(Error::Overflow));
-        assert_eq!(minor("92233720368547758.08", Currency::Usd), Err(Error::Overflow));
-        assert_eq!(minor("-9223372036854775809", Currency::Jpy), Err(Error::Overflow));
-        assert_eq!(minor("9223372036854775808", Currency::Jpy), Err(Error::Overflow));
+        assert_eq!(
+            minor("-92233720368547758.09", Currency::Usd),
+            Err(Error::Overflow)
+        );
+        assert_eq!(
+            minor("92233720368547758.08", Currency::Usd),
+            Err(Error::Overflow)
+        );
+        assert_eq!(
+            minor("-9223372036854775809", Currency::Jpy),
+            Err(Error::Overflow)
+        );
+        assert_eq!(
+            minor("9223372036854775808", Currency::Jpy),
+            Err(Error::Overflow)
+        );
     }
 
     #[test]

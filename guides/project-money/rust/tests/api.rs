@@ -1,6 +1,15 @@
 //! Tests that use the library only through its public API, as another crate would.
 
+use std::num::NonZeroU32;
+
 use tinymoney::{Amount, Currency, Error, Money, Rounding};
+
+/// The shares of `text` dollars split `parts` ways, in cents.
+fn split_cents(text: &str, parts: u32) -> Result<Vec<i64>, Error> {
+    let money = Money::parse(text, Currency::Usd)?;
+    let shares = money.split(NonZeroU32::new(parts).expect("parts is not zero"));
+    Ok(shares.iter().map(|m| m.amount().minor()).collect())
+}
 
 #[test]
 fn a_shopping_basket_adds_up() -> Result<(), Error> {
@@ -42,18 +51,51 @@ fn rounding_modes_differ_on_a_half() -> Result<(), Error> {
 fn rounding_modes_differ_above_a_half_and_agree_below_it() -> Result<(), Error> {
     let total = Money::parse("24.99", Currency::Usd)?;
     // 24.99 x 8% = 1.9992: 199.92 cents, 0.92 of a cent is more than a half.
-    assert_eq!(total.percent(8, Rounding::TowardZero)?.to_string(), "USD 1.99");
-    assert_eq!(total.percent(8, Rounding::HalfAwayFromZero)?.to_string(), "USD 2.00");
+    assert_eq!(
+        total.percent(8, Rounding::TowardZero)?.to_string(),
+        "USD 1.99"
+    );
+    assert_eq!(
+        total.percent(8, Rounding::HalfAwayFromZero)?.to_string(),
+        "USD 2.00"
+    );
     // 24.99 x 60% = 14.994: 1499.4 cents, 0.4 of a cent is less than a half.
-    assert_eq!(total.percent(60, Rounding::TowardZero)?.to_string(), "USD 14.99");
-    assert_eq!(total.percent(60, Rounding::HalfAwayFromZero)?.to_string(), "USD 14.99");
+    assert_eq!(
+        total.percent(60, Rounding::TowardZero)?.to_string(),
+        "USD 14.99"
+    );
+    assert_eq!(
+        total.percent(60, Rounding::HalfAwayFromZero)?.to_string(),
+        "USD 14.99"
+    );
     Ok(())
 }
 
 #[test]
 fn negative_halves_go_away_from_zero() -> Result<(), Error> {
     let debt = Money::parse("-2.50", Currency::Usd)?;
-    assert_eq!(debt.percent(1, Rounding::TowardZero)?.to_string(), "USD -0.02");
-    assert_eq!(debt.percent(1, Rounding::HalfAwayFromZero)?.to_string(), "USD -0.03");
+    assert_eq!(
+        debt.percent(1, Rounding::TowardZero)?.to_string(),
+        "USD -0.02"
+    );
+    assert_eq!(
+        debt.percent(1, Rounding::HalfAwayFromZero)?.to_string(),
+        "USD -0.03"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_hundred_dollars_three_ways_keeps_every_cent() -> Result<(), Error> {
+    assert_eq!(split_cents("100", 3)?, [3334, 3333, 3333]);
+    Ok(())
+}
+
+#[test]
+fn small_and_even_splits() -> Result<(), Error> {
+    assert_eq!(split_cents("0.10", 3)?, [4, 3, 3]);
+    assert_eq!(split_cents("0.02", 3)?, [1, 1, 0]);
+    assert_eq!(split_cents("90", 3)?, [3000, 3000, 3000]);
+    assert_eq!(split_cents("5", 1)?, [500]);
     Ok(())
 }
