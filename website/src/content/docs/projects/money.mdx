@@ -10,13 +10,15 @@ import { Files, Remember, Session, Tree } from '../../../components/guide'
 
 A customer pays $1.15. Your code turns dollars into cents the way everyone does, `(price * 100.0) as i64`, and stores 114. Nobody notices one cent. Then a customer who made a million API calls at three cents each gets an invoice for $29,999.99, your totals stop matching the payment provider's, and somebody has to spend a day finding out why the books are a cent off.
 
-Both of those run on this page, in Rust, and then again in Python and Go to show it isn't Rust's fault. By the end you'll have built `tinymoney`, a small library that stores money as whole cents with the currency attached, and you'll have watched it close each hole: floats that drift, dollars added to euros, an `i32` that wraps a $30 million total into a negative number, a rounding rule nobody chose, and a three-way split that loses a cent on refunds. The split bug is the best one, because every example test passed and a property test found it in a fraction of a second.
+Both of those run on this page, in Rust, and then in Python and Go to show it isn't Rust's fault.
 
-It's a library, so the last part asks a library's question: you've shipped it, people depend on it, and you want to change it. Which changes break them?
+Then you'll build `tinymoney`, a small library that keeps money as whole cents with the currency attached, and watch it close each hole. Some you'd expect, like floats that drift. Some you wouldn't: an `i32` that turns a $30 million total into a negative number without a word, and a three-way split that loses a cent on refunds. That one passed every example test. A property test found it in a fraction of a second.
+
+And because it's a library, the last part asks a library's question: people depend on it now, and you want to change it. Which changes break them?
 
 <Remember>Count money in whole minor units with the currency attached, make every rounding a choice the caller writes down, and test the rules that must hold for every amount, not just the amounts you thought of.</Remember>
 
-## Why 1.15 dollars is 114 cents
+## Why $1.15 is 114 cents
 
 Here's money as `f64`, the way most programs start:
 
@@ -35,17 +37,25 @@ It isn't a Rust problem. Python and Go use the same IEEE 754 doubles, and they g
 
 <Files guide="project-money" dir="compare" files={['floats.go']} lang="go" run="floats-go" />
 
-Same 114, same 2,999,999. Look at the last lines, though: they *disagree* about rounding. Rust's [`f64::round`](https://doc.rust-lang.org/std/primitive.f64.html#method.round) says "If a value is half-way between two integers, round away from `0.0`", so 2.5 becomes 3, and Go's `math.Round` does the same. Python's [`round`](https://docs.python.org/3/library/functions.html#round) does something else: "if two multiples are equally close, rounding is done toward the even choice (so, for example, both `round(0.5)` and `round(-0.5)` are `0`, and `round(1.5)` is `2`)". Port a billing script from Python to Rust and the half-cents start going the other way. Both are documented, and neither was a choice anybody made on purpose. Hold on to that; it comes back.
+Same 114, same 2,999,999.
+
+Look at the last lines, though: they *disagree* about rounding. Rust's [`f64::round`](https://doc.rust-lang.org/std/primitive.f64.html#method.round) says "If a value is half-way between two integers, round away from `0.0`", so 2.5 becomes 3, and Go's `math.Round` does the same. Python's [`round`](https://docs.python.org/3/library/functions.html#round) does something else: "if two multiples are equally close, rounding is done toward the even choice (so, for example, both `round(0.5)` and `round(-0.5)` are `0`, and `round(1.5)` is `2`)".
+
+Port a billing script from Python to Rust and the half-cents start going the other way. Both are documented, and neither was a choice anybody made on purpose. Hold on to that; it comes back.
 
 ## Count cents, not dollars
 
 The fix is to stop using fractions at all. A dollar amount is a whole number of cents, a yen amount is a whole number of yen, and integers add exactly. So `tinymoney` keeps money as an `i64` of **minor units**, the smallest unit a currency has.
 
-A bare `i64` doesn't say what it counts, though. Is `250` cents or dollars? So the integer goes inside a **newtype** ([Idioms](/learn/idioms/#newtype-a-type-for-each-meaning)): a struct around one `i64` whose field is private. The Rust API Guidelines list this as [C-NEWTYPE](https://rust-lang.github.io/api-guidelines/type-safety.html#newtypes-provide-static-distinctions-c-newtype) and the private field as [C-STRUCT-PRIVATE](https://rust-lang.github.io/api-guidelines/future-proofing.html#structs-have-private-fields-c-struct-private). Outside the crate, the only way to make an `Amount` from a number is `Amount::from_minor`, so the unit is written at every call site.
+A bare `i64` doesn't say what it counts, though. Is `250` cents or dollars? So the integer goes inside a **newtype** ([Idioms](/learn/idioms/#newtype-a-type-for-each-meaning)): a struct around one `i64` whose field is private. Outside the crate, the only way to make an `Amount` from a number is `Amount::from_minor`, so the unit is written at every call site. (The Rust API Guidelines list this as [C-NEWTYPE](https://rust-lang.github.io/api-guidelines/type-safety.html#newtypes-provide-static-distinctions-c-newtype) and the private field as [C-STRUCT-PRIVATE](https://rust-lang.github.io/api-guidelines/future-proofing.html#structs-have-private-fields-c-struct-private).)
 
 <Files guide="project-money" dir="rust" files={['src/lib.rs', 'src/amount.rs', 'src/currency.rs']} />
 
-`lib.rs` keeps the modules private and re-exports the names callers need ([Modules](/learn/modules/#re-exports)); it already names every module, because the project is shown whole and built up in the telling. `Currency` knows its decimal places: Wikipedia's copy of the [ISO 4217 list](https://en.wikipedia.org/wiki/ISO_4217) shows 2 for US dollars and euros and 0 for yen (the standard itself wasn't opened), so `Jpy` has no fraction. A caller who tries to skip the constructor is stopped by the compiler, which even suggests the right call:
+`lib.rs` keeps the modules private and re-exports the names callers need ([Modules](/learn/modules/#re-exports)); it already names every module, because the project is shown whole and built up in the telling.
+
+`Currency` knows its decimal places: Wikipedia's copy of the [ISO 4217 list](https://en.wikipedia.org/wiki/ISO_4217) shows 2 for US dollars and euros and 0 for yen (the standard itself wasn't opened), so `Jpy` has no fraction.
+
+A caller who tries to skip the constructor is stopped by the compiler, which even suggests the right call:
 
 <Session guide="project-money" run="newtype" />
 
@@ -55,7 +65,7 @@ Here are the same sums as the float program, in cents:
 
 115 cents. A million calls, exactly $30,000.00, and 3,000,000 cents on the invoice. `Money::parse` reads `"1.15"` as text, digit by digit, so no binary fraction is ever involved.
 
-## Dollars plus euros
+## Dollars plus euros is 2,249 of nothing
 
 Integers fix the arithmetic. They don't stop you adding 1,999 US cents to 250 euro cents and getting 2,249 of nothing in particular. That's why `tinymoney`'s main type, `Money`, pairs an `Amount` with a `Currency`, and why adding two of them checks.
 
@@ -65,7 +75,11 @@ You could go further and put the currency in the *type*. One newtype per currenc
 
 <Session guide="project-money" run="typed" />
 
-That's the strongest guarantee there is: the mistake can't reach a running program. It's also the right design when the currencies are fixed when you write the code, like a shop that only ever sells in dollars. `tinymoney` doesn't do it, and the reason is where currencies come from. An invoice read from a file, a payment from an API, a user's account in Japan: the currency is data, known only at run time, and a type can't be chosen from data. So `Money` carries its currency as a value, and `checked_add` returns an error when they differ. The mistake is still caught, before it becomes a wrong number, just one step later. (A library could offer both: a typed layer for code that knows its currency, over the run-time one.)
+That's the strongest guarantee there is: the mistake can't reach a running program. It's also the right design when the currencies are fixed when you write the code, like a shop that only ever sells in dollars.
+
+`tinymoney` doesn't do it, and the reason is where currencies come from. An invoice read from a file, a payment from an API, a user's account in Japan: the currency is data, known only at run time, and a type can't be chosen from data.
+
+So `Money` carries its currency as a value, and `checked_add` returns an error when they differ. The mistake is still caught, before it becomes a wrong number, just one step later. (A library could offer both: a typed layer for code that knows its currency, over the run-time one.)
 
 ### Step 2: errors a caller can match on
 
@@ -73,15 +87,27 @@ The library returns its own enum, so callers can react to each failure; an appli
 
 <Files guide="project-money" dir="rust" files={['src/error.rs']} />
 
-## Step 3: `Money`, and tests at three levels
+## Step 3: `Money`, and four kinds of test
 
-`Money` pairs an `Amount` with a `Currency`, both private. `parse` reads `"19.99"` into minor units and refuses `"19.999"` with `TooManyDecimals` instead of rounding it: a library that rounds silently on input has made a money decision for you. `percent` multiplies in `i128`, so the product can't overflow before the division, and asks a `Rounding` what to do with the remainder. Adding two currencies is an `Err`, not a wrong total. `split` is the subject of a later section.
+`Money` pairs an `Amount` with a `Currency`, both private. The decisions worth seeing:
+
+- `parse` reads `"19.99"` into minor units and refuses `"19.999"` with `TooManyDecimals` instead of rounding it. A library that rounds silently on input has made a money decision for you.
+- `percent` multiplies in `i128`, so the product can't overflow before the division, and asks a `Rounding` what to do with the remainder.
+- Adding two currencies is an `Err`, not a wrong total.
+- `split` gets a section of its own later, because its first version had a bug no example test caught.
 
 <Files guide="project-money" dir="rust" files={['Cargo.toml', 'src/money.rs', 'tests/api.rs']} />
 
 `Cargo.toml` also defines a workspace with a second package, `consumer`: a path dependency on the library that stands in for someone who uses `tinymoney`, so a change that breaks it is a change that would break them ([Project structure](/further/project-structure/) explains workspaces). `thiserror = "2.0.21"` means that version or a newer compatible one; the lock file fixes which.
 
-Four kinds of test run under `cargo test` ([Testing](/build/testing/) covers the basics). Unit tests sit in `mod tests` next to the code and can reach private items. Each file in `tests/` is a separate crate that sees only what the library exports, as `consumer` does. `tests/properties.rs` holds property tests, which have a section of their own below. Doc-tests are the examples in the comments, which rustdoc compiles and runs. `--test-threads=1` keeps the order of the lines fixed, and the sed command drops paths and replaces timings:
+Four kinds of test run under `cargo test` ([Testing](/build/testing/) covers the basics):
+
+- **Unit tests** sit in `mod tests` next to the code and can reach private items.
+- **Integration tests**: each file in `tests/` is a separate crate that sees only what the library exports, as `consumer` does.
+- **Property tests** in `tests/properties.rs`, which have a section of their own below.
+- **Doc-tests**, the examples in the comments, which rustdoc compiles and runs.
+
+`--test-threads=1` keeps the order of the lines fixed, and the sed command drops paths and replaces timings:
 
 <Session guide="project-money" run="test" />
 
@@ -97,11 +123,15 @@ Seven unit tests, eight in `tests/api.rs`, two properties and eight doc-tests. T
 
 <Session guide="project-money" run="overflow" />
 
-The same code, two builds, two behaviours. The debug build panicked with "attempt to add with overflow". The release build, the one you ship, printed a total of **minus** $12.9 million and exited 0. Nothing crashed, nothing logged, and the next line of code would have happily stored it.
+The same code, two builds, two behaviours. The debug build panicked with "attempt to add with overflow". The release build, the one you ship, printed a total of **minus** $12.9 million and exited 0.
+
+Nothing crashed, nothing logged, and the next line of code would have happily stored it.
 
 That's on purpose, and it's documented. The Rust Reference says that with debug assertions on, "implementations must insert dynamic checks that `panic` on overflow. Other kinds of builds may result in `panics` or silently wrapped values on overflow, at the implementation's discretion" ([Reference, integer overflow](https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html#integer-overflow)). Cargo's [profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks) set `overflow-checks = true` for `dev` and `false` for `release`. So your tests, which run in debug, would have caught it, if a test had ever added $30 million. Production, in release, doesn't check at all.
 
-You can turn `overflow-checks` on in the release profile. `tinymoney` goes further: it never uses a bare `+` on money. `Amount::checked_add` uses `i64::checked_add`, which returns `None` on overflow in *every* build, and `Money::checked_add` turns that into `Error::Overflow`. The unit test `adding_overflow_is_an_error` adds one cent to `i64::MAX` cents and gets the error, and `parse_reaches_both_ends_of_i64` checks that parsing reaches both ends of the range and reports `Overflow` one step past either. That's the reason the method is called `checked_add` and not `add`: there's no `impl Add for Money`, because `+` has nowhere to put the error.
+You can turn `overflow-checks` on in the release profile. `tinymoney` goes further: it never uses a bare `+` on money. `Amount::checked_add` uses `i64::checked_add`, which returns `None` on overflow in *every* build, and `Money::checked_add` turns that into `Error::Overflow`.
+
+That's why the method is called `checked_add` and not `add`: there's no `impl Add for Money`, because `+` has nowhere to put the error. Two unit tests hold the line. `adding_overflow_is_an_error` adds one cent to `i64::MAX` cents and gets the error, and `parse_reaches_both_ends_of_i64` checks that parsing reaches both ends of the range and reports `Overflow` one step past either.
 
 <Remember>In a release build, integer overflow wraps silently. Money code should never use a bare `+`: use `checked_add` and make the overflow an error the caller has to handle.</Remember>
 
@@ -113,19 +143,25 @@ Sales tax of 8% on $24.99 is 199.92 cents. Half a cent of interest on a debt of 
 
 <Files guide="project-money" dir="rust" files={['src/rounding.rs']} />
 
-`TowardZero` drops the fraction. `HalfAwayFromZero` rounds to the nearest cent and sends an exact half away from zero, which is what `f64::round` does, so −2.5 becomes −3, not −2. `tests/api.rs` checks both on the cases people get wrong: an exact half, just over a half (24.99 × 8% is $1.99 one way and $2.00 the other), just under a half, and a negative amount. Integers do the division, `n / d` and `n % d`, so 0.5 really is a half here; there's no 2.675 that's secretly 2.67499.
+`TowardZero` drops the fraction. `HalfAwayFromZero` rounds to the nearest cent and sends an exact half away from zero, which is what `f64::round` does, so −2.5 becomes −3, not −2.
+
+`tests/api.rs` checks both on the cases people get wrong: an exact half, just over a half (24.99 × 8% is $1.99 one way and $2.00 the other), just under a half, and a negative amount. Integers do the division, `n / d` and `n % d`, so 0.5 really is a half here; there's no 2.675 that's secretly 2.67499.
 
 The third common rule, rounding halves to the even neighbour, is Python's default and is often called banker's rounding. `Rounding` doesn't have it yet. Adding it turns out to be a story about libraries, in the last part of this page.
 
-## Split $100 three ways
+## Split $100 three ways, then refund it
 
-Three friends split a $100 dinner. In floats each owes 33.333…, rounded to $33.33, and $33.33 × 3 is $99.99. A cent has vanished, and on a ledger that has to balance, a vanished cent is a bug report. With integer cents, 10,000 divided by 3 is 3,333 with 1 left over, and the honest answer is to give the left-over cent to someone: $33.34, $33.33, $33.33.
+Three friends split a $100 dinner. In floats each owes 33.333…, rounded to $33.33, and $33.33 × 3 is $99.99. A cent has vanished, and on a ledger that has to balance, a vanished cent is a bug report.
+
+With integer cents, 10,000 divided by 3 is 3,333 with 1 left over, and the honest answer is to give the left-over cent to someone: $33.34, $33.33, $33.33.
 
 Here's the first version of `split`, the way most people write it: divide, take the remainder, and hand out one extra cent to each of the first `left_over` people:
 
 <Session guide="project-money" run="split-naive" only={[0]} />
 
-`parts` is a `NonZeroU32`, so splitting into zero parts isn't a runtime error to handle; it can't be written. And the example tests pass: $100 three ways, ten cents three ways, two cents three ways, $90 evenly, $5 one way. Then you write down the rule instead of more examples. For **any** amount and **any** number of parts, the shares add up to the amount and differ by at most one cent. [proptest](https://docs.rs/proptest/1.12.0/proptest/) (pinned at 1.12.0, a dev-dependency) checks a rule like that on hundreds of random inputs:
+`parts` is a `NonZeroU32`, so splitting into zero parts isn't a runtime error to handle; it can't be written. And the example tests pass: $100 three ways, ten cents three ways, two cents three ways, $90 evenly, $5 one way.
+
+Then you write down the rule instead of more examples. For **any** amount and **any** number of parts, the shares add up to the amount and differ by at most one cent. [proptest](https://docs.rs/proptest/1.12.0/proptest/) (pinned at 1.12.0, a dev-dependency) checks a rule like that on hundreds of random inputs:
 
 <Files guide="project-money" dir="rust" files={['tests/properties.rs']} />
 
@@ -135,33 +171,45 @@ Against the first version of `split`:
 
 The example tests: all green. The property: failed, and proptest didn't stop at the random input that broke it. It **shrank** it, trying smaller and simpler inputs until it found the smallest one that still fails: one cent, *negative*, split two ways. The shares added up to 0 instead of −1.
 
-That's a refund. In Rust, `/` rounds toward zero and `%` takes the sign of the left side, so −1 / 2 is 0 and −1 % 2 is −1. "Hand out one extra cent to each of the first −1 people" hands out nothing, and the cent disappears. Refund $1.00 three ways and you'd refund 99 cents. No example had a negative amount, because nobody thinks of a split as negative until the first refund. Generated inputs don't have that blind spot. They include negatives, zero, one, and amounts near `i64::MAX`, whether or not you thought of them.
+That's a refund. In Rust, `/` rounds toward zero and `%` takes the sign of the left side, so −1 / 2 is 0 and −1 % 2 is −1. "Hand out one extra cent to each of the first −1 people" hands out nothing, and the cent disappears. Refund $1.00 three ways and you'd refund 99 cents.
+
+No example had a negative amount, because nobody thinks of a split as negative until the first refund. Generated inputs don't have that blind spot. They include negatives, zero, one, and amounts near `i64::MAX`, whether or not you thought of them.
 
 The fix is Euclidean division, whose remainder is never negative:
 
 <Session guide="project-money" run="split-fixed" />
 
-−1 `div_euclid` 2 is −1 and −1 `rem_euclid` 2 is 1, so the shares are 0 and −1, which add up. The consumer's run above shows −$1.00 split three ways as −0.33, −0.33 and −0.34. The second property, that whatever `Display` prints `parse` reads back, passed all along; it's there because `Display` and `parse` are written separately, and a property is the cheapest way to keep them honest about each other over every `i64`.
+−1 `div_euclid` 2 is −1 and −1 `rem_euclid` 2 is 1, so the shares are 0 and −1, which add up. The consumer's run above shows −$1.00 split three ways as −0.33, −0.33 and −0.34.
+
+The second property, that whatever `Display` prints `parse` reads back, passed all along; it's there because `Display` and `parse` are written separately, and a property is the cheapest way to keep them honest about each other over every `i64`.
 
 proptest also wrote the failing case to `tests/properties.proptest-regressions`, and its message suggested committing that file. Do: from then on, every run tries the saved case first, so the bug stays found.
 
 <Remember>An example tests the case you thought of. A property states the rule, and the generator finds the case you didn't.</Remember>
 
-## Step 4: documentation that is tested
+## Step 4: documentation that fails when it goes stale
 
-`//!` documents the crate and `///` the item below it. An example that uses `?` ends with a hidden `# Ok::<(), Error>(())` line so it can ([API Guidelines](https://rust-lang.github.io/api-guidelines/documentation.html), [rustdoc book](https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html#hiding-portions-of-the-example)); the guidelines also ask for an `# Errors` section on functions that return `Result` (C-FAILURE), which `parse`, `checked_add` and `percent` have. `#![deny(missing_docs)]` turns a missing comment on a public item into a build error (task 1 below). `cargo doc` writes the HTML, and rustdoc adds a note of its own to the page of a `#[non_exhaustive]` enum:
+The doc-tests ran in step 3: eight of them, one for each example, including `split`'s $100 three ways. An example that goes stale fails `cargo test`, which is more than a comment can do.
+
+`//!` documents the crate and `///` the item below it. An example that uses `?` ends with a hidden `# Ok::<(), Error>(())` line so it can ([API Guidelines](https://rust-lang.github.io/api-guidelines/documentation.html), [rustdoc book](https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html#hiding-portions-of-the-example)). The guidelines also ask for an `# Errors` section on functions that return `Result` (C-FAILURE), which `parse`, `checked_add` and `percent` have.
+
+`#![deny(missing_docs)]` turns a missing comment on a public item into a build error (task 1 below). `cargo doc` writes the HTML, and rustdoc adds a note of its own to the page of a `#[non_exhaustive]` enum:
 
 <Session guide="project-money" run="doc" />
 
-The doc-tests ran in step 3: eight of them, one for each example, including `split`'s $100 three ways. An example that goes stale fails `cargo test`, which is more than a comment can do ([Project structure](/further/project-structure/#documentation-doc-tests-and-names) has the rest of the doc syntax).
+[Project structure](/further/project-structure/#documentation-doc-tests-and-names) has the rest of the doc syntax.
 
 ## Shipping it: which changes break your callers?
 
-A program is finished when it does its job. A library has to keep doing it for callers who upgrade. Three enums are public. `Currency` and `Error` are `#[non_exhaustive]`; `Rounding` is not, on purpose, to compare. In another crate, the attribute makes a `match` on the enum need a `_` arm ([Reference](https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute)). `consumer` has one. A copy of its `symbol` function without it:
+A program is finished when it does its job. A library has to keep doing it for callers who upgrade.
+
+Three enums are public. `Currency` and `Error` are `#[non_exhaustive]`; `Rounding` is not, on purpose, to compare. In another crate, the attribute makes a `match` on the enum need a `_` arm ([Reference](https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute)). `consumer` has one. A copy of its `symbol` function without it:
 
 <Session guide="project-money" run="no-wildcard" />
 
-The compiler asks for a `_` arm because the library's author kept the right to add variants. Now three changes to the library, each tried against the unchanged `consumer`. First, a version 0.1.1 adds a currency and a method. The caller builds and prints what it did before, and the library's own tests still pass:
+The compiler asks for a `_` arm because the library's author kept the right to add variants.
+
+Now three changes to the library, each tried against the unchanged `consumer`. First, a version 0.1.1 adds a currency and a method. The caller builds and prints what it did before, and the library's own tests still pass:
 
 <Session guide="project-money" run="semver-add" />
 
@@ -187,11 +235,17 @@ Checking by hand doesn't scale, so there are tools. `cargo-semver-checks` compar
 
 <Session guide="project-money" run="semver-checks" />
 
-It agrees with the three compiler runs: the first change passes and the other two are reported as needing a new major version. Both copies are named 0.1.0, so the tool had no version change to go by and assumed a minor one (`no change; assume minor`, on the `Checking` line). It runs its own set of lints, which the output counts (202 checks, 58 skipped, in each run). No change that it would miss was tried here, and it can't know how your callers use the API beyond what the API declares. Treat it as a second pair of eyes ([repository](https://github.com/obi1kenobi/cargo-semver-checks)).
+It agrees with the three compiler runs: the first change passes and the other two are reported as needing a new major version.
 
-### The lock file
+Two details in that output. Both copies are named 0.1.0, so the tool had no version change to go by and assumed a minor one (`no change; assume minor`, on the `Checking` line). And it runs its own set of lints, which the output counts (202 checks, 58 skipped, in each run). No change that it would miss was tried here, and it can't know how your callers use the API beyond what the API declares. Treat it as a second pair of eyes ([repository](https://github.com/obi1kenobi/cargo-semver-checks)).
 
-A program commits `Cargo.lock` so every build gets the same versions. For a library the Cargo FAQ says the lock file "does not affect the consumers of your package, only `Cargo.toml` does that" ([FAQ](https://doc.rust-lang.org/cargo/faq.html#why-have-cargolock-in-version-control)): the people who use `tinymoney` resolve their own versions from the `thiserror = "2.0.21"` line. This project commits it anyway, so the sessions on this page build against the same crates every time ([more](/further/project-structure/#cargolock-and-looking-at-dependencies)). With `--locked`, Cargo exits with an error instead of changing the lock file ([cargo build](https://doc.rust-lang.org/cargo/commands/cargo-build.html#manifest-options)); here the exit status is 0. The tree shows the other side of a dev-dependency: proptest and everything it pulls in are listed under `[dev-dependencies]`, used by `cargo test` and never by a crate that depends on `tinymoney`. `rust-version = "1.85"` states the oldest compiler the package claims to support; no session here uses 1.85, so that claim isn't tested ([how to test it](/further/project-structure/#lints-formatting-and-the-minimum-rust-version)).
+### The lock file your callers never see
+
+A program commits `Cargo.lock` so every build gets the same versions. For a library the Cargo FAQ says the lock file "does not affect the consumers of your package, only `Cargo.toml` does that" ([FAQ](https://doc.rust-lang.org/cargo/faq.html#why-have-cargolock-in-version-control)): the people who use `tinymoney` resolve their own versions from the `thiserror = "2.0.21"` line.
+
+This project commits it anyway, so the sessions on this page build against the same crates every time ([more](/further/project-structure/#cargolock-and-looking-at-dependencies)). With `--locked`, Cargo exits with an error instead of changing the lock file ([cargo build](https://doc.rust-lang.org/cargo/commands/cargo-build.html#manifest-options)); here the exit status is 0.
+
+The tree shows the other side of a dev-dependency: proptest and everything it pulls in are listed under `[dev-dependencies]`, used by `cargo test` and never by a crate that depends on `tinymoney`. And `rust-version = "1.85"` states the oldest compiler the package claims to support; no session here uses 1.85, so that claim isn't tested ([how to test it](/further/project-structure/#lints-formatting-and-the-minimum-rust-version)).
 
 <Session guide="project-money" run="locked" />
 
@@ -204,7 +258,7 @@ A program commits `Cargo.lock` so every build gets the same versions. For a libr
 
 ## What you built
 
-A money library where amounts are whole minor units behind a newtype, every `Money` carries its currency, adding two currencies is an error rather than a number, input with too many decimals is refused rather than rounded, overflow is an error in every build, every rounding is a choice the caller writes down, and a split always adds up, for refunds too. Its examples are tested by rustdoc, its rules by proptest, and its public API was changed on purpose to see what breaks.
+A money library where amounts are whole minor units behind a newtype, and every `Money` carries its currency. Adding two currencies is an error, not a number. Input with too many decimals is refused, not rounded. Overflow is an error in every build. Every rounding is a choice the caller writes down. And a split always adds up, for refunds too. Its examples are tested by rustdoc, its rules by proptest, and its public API was changed on purpose to see what breaks.
 
 Three things to keep:
 

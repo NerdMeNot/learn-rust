@@ -12,27 +12,31 @@ You point your indexer at a share of 20,000 files and give every file its own th
 
 Neither of those is a bug you can see in the code. The first comes from the operating system, the second from the hardware, and both come from the same mistake: thinking that more threads means more work done.
 
-This article builds a word indexer in Rust, one step at a time, and breaks every step for real. It walks a directory, counts the lines, words and bytes of every file, and counts every word across all of them. You'll start with one file at a time, then try a thread per file and watch it run out of file handles. You'll try to share one index between threads and have the compiler refuse twice, for two different reasons. You'll write a program that finishes all its work and then never exits. You'll measure a lock making eight threads slower than one, and count how often a thread found it taken. Then you'll fix it by sharing nothing, and finish with [rayon](https://docs.rs/rayon/1.12.0/rayon/) doing the same job in a dozen lines. Last, one file in the middle of the 20,000 won't read, and you'll decide whether that loses one row or the whole run.
+This article builds a word indexer in Rust and breaks every step for real. Along the way the compiler refuses to share the index, twice, for two different reasons. A program finishes all its work and then never exits. And you'll count how often eight threads found the lock taken. Then you'll fix it by sharing nothing, and let [rayon](https://docs.rs/rayon/1.12.0/rayon/) do the same job in a dozen lines.
 
-Every output on this page is a real run in the site's runner image (Rust 1.99.1, Linux ARM64), in a Docker VM with four CPUs. The [Threads](/learn/threads/), [Shared state](/learn/shared-state/), [Channels](/learn/channels/) and [Send and Sync](/learn/send-sync/) lessons cover the basics this builds on.
+Everything ran in the site's runner image (Rust 1.99.1, Linux ARM64), in a Docker VM with four CPUs. The [Threads](/learn/threads/), [Shared state](/learn/shared-state/), [Channels](/learn/channels/) and [Send and Sync](/learn/send-sync/) lessons cover the basics.
 
-### Why threads, and not async
+Why threads and not async? An earlier version of this page used Tokio, and Tokio's own docs say why that was the wrong tool: "most operating systems do not provide asynchronous file system APIs. Because of that, Tokio will use ordinary blocking file operations behind the scenes" ([`tokio::fs`](https://docs.rs/tokio/1.54.1/tokio/fs/index.html)). An indexer does blocking reads and CPU work, which is what threads are for. Async earns its keep when you're waiting on thousands of sockets; the [notes API project](/projects/notes-api/) is that story.
 
-An earlier version of this page used Tokio. It's the wrong tool for this job, and Tokio's own docs say why: "most operating systems do not provide asynchronous file system APIs. Because of that, Tokio will use ordinary blocking file operations behind the scenes" ([`tokio::fs`](https://docs.rs/tokio/1.54.1/tokio/fs/index.html)). An indexer reads files and counts words: blocking reads and CPU work, which is what threads are for. Async earns its keep when you're waiting on thousands of sockets. The [notes API project](/projects/notes-api/) is that story.
+## Step 1: one file at a time, and the number to remember
 
-## Step 1: one file at a time
-
-Start with no concurrency at all. `index.rs` counts one file. `count` works on a `&str`, so it's easy to test, and `index_file` reads the file and calls it. A word is a run of letters and digits, lowercased, so "Fox," and "fox" count as the same word. `report.rs` holds the result: an `Index` with a row per file and a count per word.
+Start with no concurrency at all. The indexer walks a directory, counts the lines, words and bytes of every file, and counts every word across all of them. `index.rs` counts one file. `count` works on a `&str`, so a test can call it directly, and `index_file` reads the file and calls it. A word is a run of letters and digits, lowercased, so "Fox," and "fox" count as the same word. `report.rs` holds the result: an `Index` with a row per file and a count per word.
 
 <Files guide="project-indexer" dir="rust" files={["src/index.rs", "src/report.rs"]} />
 
-Three choices here pay off later. The rows go into a `BTreeMap`, which keeps its keys sorted, so the table's order never depends on which file finished first. A file that fails gets a row with its error instead of stopping the run. And `Index::merge` combines two indexes of different files, which looks pointless with one thread and turns out to be the whole answer by step 4.
+Three choices here pay off later:
+
+- The rows go into a `BTreeMap`, which keeps its keys sorted, so the table's order never depends on which file finished first.
+- A file that fails gets a row with its error instead of stopping the run.
+- `Index::merge` combines two indexes of different files. It looks pointless with one thread. By step 4 it's the whole answer.
 
 The first `main` lists every file, sorted, and indexes them in order:
 
 <Files guide="project-indexer" dir="stage1" files={["src/walk.rs", "src/main.rs"]} run="step1-run" />
 
-The second run adds a file that isn't UTF-8. `read_to_string` fails for it, the table says so on that file's row, the other rows are still there, and the program exits with status 1 because something failed ([Errors](/learn/errors/) covers `io::Result` and `?`). A directory that doesn't exist is refused before any work starts. The tests, with `--test-threads=1` so the lines print in a fixed order:
+The second run adds a file that isn't UTF-8. `read_to_string` fails for it, the table says so on that file's row, the other rows are still there, and the program exits with status 1 because something failed ([Errors](/learn/errors/) covers `io::Result` and `?`). A directory that doesn't exist is refused before any work starts.
+
+The tests, with `--test-threads=1` so the lines print in a fixed order:
 
 <Session guide="project-indexer" run="step1-test" />
 
@@ -46,7 +50,9 @@ Step 1 on 20,000 files. Builds from here on are `--release`, since the speed of 
 
 <Session guide="project-indexer" run="step1-corpus" />
 
-Twenty thousand files, four million words, 1,999 different ones. The last line comes from bash's `time`, printed as a ratio so it doesn't pretend to be more precise than it is: the time the kernel spent on the program's behalf (opening and reading files, mostly) was about a third of the time spent in your own code. Remember that number.
+Twenty thousand files, four million words, 1,999 different ones.
+
+The last line comes from bash's `time`, printed as a ratio so it doesn't pretend to be more precise than it is: the time the kernel spent on the program's behalf (opening and reading files, mostly) was about a third of the time spent in your own code. Remember that number.
 
 ## Step 2: a thread for every file
 
@@ -56,7 +62,9 @@ The obvious next step: there are 20,000 independent files, so start 20,000 threa
 
 <Session guide="project-indexer" run="step2" />
 
-The answer is identical, to the word. Now look at the last line. The kernel spent about **3x** as long as your code, up from a third. Every one of those 20,000 threads had to be created, given a stack, scheduled and torn down, and that's the kernel's work, not yours. On this machine the threads did finish, because each one was over quickly. The trouble starts when they aren't.
+The answer is identical, to the word. Now look at the last line. The kernel spent about **3x** as long as your code, up from a third.
+
+Every one of those 20,000 threads had to be created, given a stack, scheduled and torn down, and that's the kernel's work, not yours. On this machine the threads did finish, because each one was over quickly. The trouble starts when they aren't.
 
 ### Then the files are on a slow disk
 
@@ -66,11 +74,17 @@ Put the same 20,000 files on a network share, or a disk that's busy with somethi
 
 <Session guide="project-indexer" run="slow-disk" />
 
-**18,979** of the 20,000 files failed with `Too many open files (os error 24)`. The first line says why: this process may have at most 1,024 files open at once. Every thread opened its file and then waited, so within moments thousands of files were open together, and from the 1,022nd on (the process already holds standard input, output and error), every `open` failed. That's `EMFILE`, which the [`open(2)` man page](https://man7.org/linux/man-pages/man2/open.2.html) describes as "The per-process limit on the number of open file descriptors has been reached". The exact split moves a little from run to run, since it depends on how fast the threads start; the page marks those lines as varying.
+**18,979** of the 20,000 files failed with `Too many open files (os error 24)`.
+
+The first line says why: this process may have at most 1,024 files open at once. Every thread opened its file and then waited, so within moments thousands of files were open together, and from the 1,022nd on (the process already holds standard input, output and error), every `open` failed. That's `EMFILE`, which the [`open(2)` man page](https://man7.org/linux/man-pages/man2/open.2.html) describes as "The per-process limit on the number of open file descriptors has been reached".
+
+The exact split moves a little from run to run, since it depends on how fast the threads start; the page marks those lines as varying.
 
 You could raise the limit: `ulimit -n` is a setting, and servers often run with a much higher one. That moves the cliff without removing it. Point the indexer at 200,000 files on the same share and you're back where you started, and in the meantime you've also got 20,000 threads, each with a stack the kernel had to set up.
 
-A thread per file doesn't put a limit on anything. Not on threads, not on memory for their stacks, and not on open files. With fast files you were lucky that each thread was done before the next thousand started. Concurrency you don't bound gets bounded by whatever runs out first.
+A thread per file doesn't put a limit on anything. Not on threads, not on memory for their stacks, and not on open files. With fast files you were lucky that each thread was done before the next thousand started.
+
+Concurrency you don't bound gets bounded by whatever runs out first.
 
 <Remember>Decide how much work may be in flight, and build that number into the program. If you don't, the operating system decides for you, by failing.</Remember>
 
@@ -90,7 +104,9 @@ The way to have several owners is a reference count. The single-threaded one is 
 
 <Files guide="project-indexer" dir="snippet-rc" files={["src/pipeline.rs"]} run="rc" />
 
-Refused again, for a different reason: `` `Rc<RefCell<report::Index>>` cannot be sent between threads safely ``. `thread::spawn` requires everything its closure captures to be `Send`, and `Rc` isn't, because its count is a plain integer that two threads could update at once, losing an increment and freeing the index while someone's still using it. In C or C++, sharing a structure between threads without a lock compiles, and the race is yours to find at run time. Here it doesn't build. ([Send and Sync](/learn/send-sync/) has the full story.)
+Refused again, for a different reason: `` `Rc<RefCell<report::Index>>` cannot be sent between threads safely ``.
+
+`thread::spawn` requires everything its closure captures to be `Send`, and `Rc` isn't, because its count is a plain integer that two threads could update at once, losing an increment and freeing the index while someone's still using it. In C or C++, sharing a structure between threads without a lock compiles, and the race is yours to find at run time. Here it doesn't build. ([Send and Sync](/learn/send-sync/) has the full story.)
 
 The thread-safe versions of those two types are `Arc`, whose count is atomic, and `Mutex`, which lets one thread at a time in:
 
@@ -100,17 +116,21 @@ That builds. Every word goes into the shared index under the lock, and when the 
 
 ### The program that never ends
 
-Before you run it, look at one line in that file: `drop(tx);`, right after the walk. It's easy to think it's tidying up. Here's the same program without it, on the four-file sample:
+Before you run it, look at one line in that file: `drop(tx);`, right after the walk. It looks like tidying up. Here's the same program without it, on the four-file sample:
 
 <Files guide="project-indexer" dir="snippet-hang" files={["src/pipeline.rs"]} run="hang" />
 
 Exit status **124** is `timeout` killing it after ten seconds. The sample is four tiny files; the work took a millisecond. The program printed nothing, because it never got as far as printing.
 
-The workers loop on `recv`, and the [std docs](https://doc.rust-lang.org/std/sync/mpsc/struct.Receiver.html#method.recv) say exactly when that loop ends. `recv` "will always block the current thread if there is no data available and it's possible for more data to be sent (at least one sender still exists)". It returns `Err` only when the sender "has disconnected". The walker finished, but `tx` was still alive in `index_tree`, which was waiting for the workers to finish. The workers were waiting for `tx` to go away. Each was waiting for the other, forever, and nothing in the program will ever say so.
+The workers loop on `recv`, and the [std docs](https://doc.rust-lang.org/std/sync/mpsc/struct.Receiver.html#method.recv) say exactly when that loop ends. `recv` "will always block the current thread if there is no data available and it's possible for more data to be sent (at least one sender still exists)". It returns `Err` only when the sender "has disconnected".
+
+The walker finished, but `tx` was still alive in `index_tree`, which was waiting for the workers to finish. The workers were waiting for `tx` to go away. Each was waiting for the other, forever, and nothing in the program will ever say so.
 
 `drop(tx)` closes the channel. Every `recv` that finds the channel empty then returns `Err`, the workers' loops end, and `join` returns. A channel is closed when its last sender is dropped, so the rule is: when you're done sending, make sure nothing still holds a sender.
 
-Notice what the compiler did and didn't do. It refused the shared index twice, because two threads writing one `HashMap` without a lock would be a data race. It said nothing about this hang. That's by design. The Rustonomicon spells out the line: "Safe Rust guarantees an absence of data races", "However Rust does not prevent general race conditions", and "it is considered 'safe' for Rust to get deadlocked or do something nonsensical with incorrect synchronization" ([Data Races and Race Conditions](https://doc.rust-lang.org/nomicon/races.html)). A program that waits forever never touches memory it shouldn't. It's safe, and it's useless, and only a test that runs it can tell you.
+Notice what the compiler did and didn't do. It refused the shared index twice, because two threads writing one `HashMap` without a lock would be a data race. It said nothing about this hang.
+
+That's by design. The Rustonomicon spells out the line: "Safe Rust guarantees an absence of data races", "However Rust does not prevent general race conditions", and "it is considered 'safe' for Rust to get deadlocked or do something nonsensical with incorrect synchronization" ([Data Races and Race Conditions](https://doc.rust-lang.org/nomicon/races.html)). A program that waits forever never touches memory it shouldn't. It's safe, and it's useless, and only a test that runs it can tell you.
 
 ### Eight threads, twice as slow
 
@@ -122,13 +142,21 @@ Now step 3 on the corpus with eight threads. `race` times the indexer with each 
 
 The answer is right, and eight threads took **2.2x** as long as one. Not "didn't help". Slower.
 
-Here's where the time goes. Every word takes the lock: four million words, plus a row for each of 20,000 files. With one thread, nobody else ever wants the lock, and taking it costs almost nothing. With eight threads on four cores, the lock is wanted all the time. To see it, `busy` swaps in a pipeline that counts each lock, and uses `try_lock` first to see whether another thread already holds it:
+Here's where the time goes. Every word takes the lock: four million words, plus a row for each of 20,000 files. With one thread, nobody else ever wants the lock, and taking it costs almost nothing. With eight threads on four cores, the lock is wanted all the time.
+
+To see it, `busy` swaps in a pipeline that counts each lock, and uses `try_lock` first to see whether another thread already holds it:
 
 <Session guide="project-indexer" run="busy" />
 
-The same **4,020,000** locks either way, 4,000,000 words and 20,000 rows. With one thread, none of them found the index taken. With eight, about one in nine did, and each of those threads had to stop, wait to be woken, and pay for the round trip into the kernel that a contended lock costs. Even the uncontended ones aren't free: the lock and the index move between the cores' caches every time a different core takes it. The parallel part of the work (reading files, splitting words) is real, but it's dwarfed by four million turns at one door.
+The same **4,020,000** locks either way, 4,000,000 words and 20,000 rows. With one thread, none of them found the index taken. With eight, about one in nine did, and each of those threads had to stop, wait to be woken, and pay for the round trip into the kernel that a contended lock costs.
 
-It helps to picture what a lock is in hardware. A `Mutex` is a word of memory that threads change with atomic instructions. A core can only change a word it holds in its own cache, exclusively, so every time a different core takes the lock, that word (and the index's hot entries next to it) has to travel from the last core's cache to this one. One thread keeps everything in one cache and never pays. Eight threads pass the same few cache lines back and forth four million times, and a passed cache line costs far more than the `+= 1` it protects. That's why the result is slower than one thread, not merely no faster: the threads aren't sharing the work, they're sharing the bottleneck, and paying to move it around.
+The parallel part of the work (reading files, splitting words) is real, but it's dwarfed by four million turns at one door. And even the turns where nobody was waiting aren't free. To see why, picture what a lock is in hardware.
+
+A `Mutex` is a word of memory that threads change with atomic instructions. A core can only change a word it holds in its own cache, exclusively. So every time a different core takes the lock, that word (and the index's hot entries next to it) has to travel from the last core's cache to this one.
+
+One thread keeps everything in one cache and never pays. Eight threads pass the same few cache lines back and forth four million times, and a passed cache line costs far more than the `+= 1` it protects.
+
+That's why the result is slower than one thread, not merely no faster. The threads aren't sharing the work. They're sharing the bottleneck, and paying to move it around.
 
 The ratio varies between runs, so the page marks it. On this machine, with nothing else running, eight threads came out between **1.5x and 2.2x as long** as one in every run I made. In one run made while the machine was busy compiling something else, the gap shrank to 1.1x, still slower. I never saw the shared-lock version beat one thread.
 
@@ -140,13 +168,24 @@ You don't need one index while the work is running. You need one at the end. So 
 
 <Files guide="project-indexer" dir="stage4" files={["src/pipeline.rs"]} run="step4" />
 
-Same answer, and now eight threads are **2.4x as fast** as one. The word counts never touch a lock. The only shared things left are the channel, which each worker touches once per file, and the eight merges at the end, which happen on one thread after the work is done. That's what `Index::merge` was for.
+Same answer, and now eight threads are **2.4x as fast** as one.
 
-Why 2.4x and not 8x? The runner has four cores, so eight threads can't run more than four at a time, which caps the gain at 4x before anything else counts. Then look for the parts that still run one at a time. The walk is one thread, listing directories and sending paths; if the workers are faster than the walker, they wait for it. Each worker takes the receiver's lock once per file, 20,000 times in all, a far smaller door than four million words but still a door. Reading a file is a system call, and the kernel does part of that work for every thread. And the merge at the end runs on one thread. Each of those is a slice of the run that more threads can't shorten, and the slice that can't be shortened is what sets the ceiling: if a tenth of the run is serial, no number of threads makes it more than ten times faster. That's Amdahl's law, and it's why the honest question about a parallel program is never "how many threads?" but "what's left that only one thread can do?"
+The word counts never touch a lock. The only shared things left are the channel, which each worker touches once per file, and the eight merges at the end, which happen on one thread after the work is done. That's what `Index::merge` was for.
+
+### Why 2.4x and not 8x
+
+The runner has four cores, so eight threads can't run more than four at a time. That caps the gain at 4x before anything else counts. Then look for the parts that still run one at a time:
+
+- **The walk** is one thread, listing directories and sending paths. If the workers are faster than the walker, they wait for it.
+- **The receiver's lock**: each worker takes it once per file, 20,000 times in all. A far smaller door than four million words, but still a door.
+- **The kernel**: reading a file is a system call, and the kernel does part of that work for every thread.
+- **The merge** at the end runs on one thread.
+
+Each of those is a slice of the run that more threads can't shorten, and that slice sets the ceiling. If a tenth of the run is serial, no number of threads makes it more than ten times faster. That's Amdahl's law, and it's why the honest question about a parallel program is never "how many threads?" but "what's left that only one thread can do?"
 
 The rule is the same at any size: split the data, not the lock.
 
-## Step 5: rayon
+## Step 5: rayon does it in a dozen lines
 
 You now have a pool, a bounded channel, per-worker indexes and a merge, written by hand. That's what [rayon](https://docs.rs/rayon/1.12.0/rayon/) is for. It's pinned at 1.12.0, the newest release on 29 November 2026 (published 14 April 2026), with rayon-core 1.13.0 under it:
 
@@ -171,7 +210,9 @@ Read `run` against step 4. It's the same program:
 
 <Session guide="project-indexer" run="final" />
 
-Same answer. With four or eight threads, rayon is **2.6x** as fast as one on this four-core machine, in the same range as the hand-written step 4. You haven't lost any speed by letting rayon do it. You've lost the `Mutex` around the receiver, the `Vec` of handles, the `join` loop and the hand-written merge.
+Same answer. With four or eight threads, rayon is **2.6x** as fast as one on this four-core machine, in the same range as the hand-written step 4.
+
+You haven't lost any speed by letting rayon do it. You've lost the `Mutex` around the receiver, the `Vec` of handles, the `join` loop and the hand-written merge.
 
 ### The thread count changes the speed, not the answer
 
@@ -193,13 +234,15 @@ To see that the backpressure test can fail, change the channel's capacity to 10 
 
 <Session guide="project-indexer" run="try-capacity" />
 
-## One file that won't read
+## One file that won't read, and 20,000 thrown away
 
 Back to the corpus, with one change: a file in the middle that isn't text. With rayon, the tidy-looking first draft collects every result into one `io::Result`, using `?` the way you would with a sequential iterator:
 
 <Files guide="project-indexer" dir="snippet-collect" files={["src/pipeline.rs"]} run="collect" />
 
-One bad file among 20,001, and you get **nothing**: no table, no counts, the other 20,000 files read and thrown away. And look at the message: it says it can't read `corpus`, the directory, because by the time the error reached `main`, nothing remembered which file it came from. `collect::<Result<..>>` stops at the first error, and that's the right behaviour when one failure means the whole answer is wrong. For an indexer, it isn't.
+One bad file among 20,001, and you get **nothing**: no table, no counts, the other 20,000 files read and thrown away.
+
+And look at the message: it says it can't read `corpus`, the directory, because by the time the error reached `main`, nothing remembered which file it came from. `collect::<Result<..>>` stops at the first error, and that's the right behaviour when one failure means the whole answer is wrong. For an indexer, it isn't.
 
 The final `run` doesn't use `?` at all. Each file's `Result` goes into its row, through `Index::add`, the same as in step 1:
 
@@ -219,7 +262,7 @@ The three things to remember:
 
 What to read next on this site: [Threads](/learn/threads/), [Shared state](/learn/shared-state/), [Channels](/learn/channels/) and [Send and Sync](/learn/send-sync/) for the building blocks, the [rayon guide](/build/rayon/) for more of its parallel iterators, [Rayon and Tokio](/build/rayon-tokio/) for running this kind of work beside an async server, and the [notes API](/projects/notes-api/), where the same `Mutex` meets async code and a blocked runtime.
 
-What this doesn't handle yet: **stopping.** The old Tokio version of this page could be cancelled halfway. This one can't: rayon has no cancel, and Ctrl-C simply kills the process. The pieces are there (the walk already stops when nobody is listening, as `the_walk_stops_when_nobody_is_listening` tests), and an `AtomicBool` checked before each file would stop the workers too. The index also lives entirely in memory, so a tree with a billion distinct words needs a different design, one that writes as it goes.
+What this doesn't handle yet: **stopping.** The old Tokio version of this page could be cancelled halfway. This one can't: rayon has no cancel, and Ctrl-C kills the process. The pieces are there (the walk already stops when nobody is listening, as `the_walk_stops_when_nobody_is_listening` tests), and an `AtomicBool` checked before each file would stop the workers too. The index also lives entirely in memory, so a tree with a billion distinct words needs a different design, one that writes as it goes.
 
 <Aside type="note" title="How this article was checked">
 Every program and session ran on 29 November 2026 in the site's runner image: Rust 1.99.1 on Linux ARM64, in a Docker VM with four CPUs, with rayon 1.12.0 and rayon-core 1.13.0 pinned in the committed `Cargo.lock`. The corpus is written by `gen` from a fixed seed, so every count of files, lines, words and distinct words repeats exactly. Outputs that depend on timing are marked as varying on the page: the kernel-time ratios, the slow-disk failure counts (the split between successes and failures depends on how fast threads start), the `busy` counts of locks found taken, and every `race` ratio. `race` compares medians of five runs per thread count. Beyond the runs shown, I ran the step 3, step 4 and rayon comparisons three more times on an idle machine; the shared-lock version took between 1.5x and 2.2x as long as one thread in every one of those runs, and the other two were between 2.1x and 2.6x as fast. The quotations from Tokio, rayon and the Rust standard library are from their docs at those versions; the `open(2)` quotation is from the man page linked, opened the same day. If you find something out of date, that's a bug in this page.
