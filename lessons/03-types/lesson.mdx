@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Rust's number types have fixed sizes (`usize` follows the target), and a number changes type only when you write the conversion. This page covers the types, what happens at their edges (overflow, `NaN`, negative remainders), and how to convert on purpose. [Declarations and types](/learn/declarations-types/) shows how literals, `as` and the turbofish are spelled; this page covers what they do. Outputs come from Linux on 64-bit ARM with Rust 1.99.1; the text says where a fact depends on the platform.
+Most number bugs live at the edges: the add that goes past the top, the cast that drops bits, the `NaN` that isn't equal to itself, the remainder that comes out negative. This page walks those edges, and shows how to convert on purpose. ([Declarations and types](/learn/declarations-types/) has the spelling of literals, `as` and the turbofish.)
+
+Outputs come from Linux on 64-bit ARM with Rust 1.99.1; the text says where a fact depends on the platform.
 
 ## The integer types
 
@@ -21,11 +23,13 @@ Rust's number types have fixed sizes (`usize` follows the target), and a number 
 
 ## Indexes are `usize`
 
-A length can never be negative, and it must be able to name any position in memory, so lengths and positions are `usize`. Indexing with another integer type does not compile:
+A length can never be negative, and it must be able to name any position in memory, so lengths and positions are `usize`. Indexing with another integer type doesn't compile:
 
 <Snippet file="usize-index.fail.rs" />
 
-That is error E0277 ([error codes](/errors/)). Convert first (`scores[i as usize]`, or `try_from` below). Because `usize` is unsigned, `items.len() - 1` on an empty list overflows ([the panic](/learn/declarations-types/#the-type-goes-after-the-name)). Its width differs between targets, so there is no `From<u32>` for it:
+That's error E0277 ([error codes](/errors/)). Convert first (`scores[i as usize]`, or `try_from` below). And because `usize` is unsigned, `items.len() - 1` on an empty list overflows ([the panic](/learn/declarations-types/#the-type-goes-after-the-name)).
+
+Its width differs between targets, so there's no `From<u32>` for it:
 
 <Snippet file="usize-from.fail.rs" />
 
@@ -33,7 +37,7 @@ The [`usize` docs](https://doc.rust-lang.org/std/primitive.usize.html) list `Fro
 
 ## Literals take their type from use
 
-A number with no suffix takes its type from its use, and becomes `i32` (integer) or `f64` (float) only when nothing decides ([the type is often optional](/learn/declarations-types/#the-type-is-often-optional)). A literal that cannot fit the type it ends up with is an error, not a wrap:
+A number with no suffix takes its type from its use, and becomes `i32` (integer) or `f64` (float) only when nothing decides ([the type is often optional](/learn/declarations-types/#the-type-is-often-optional)). A literal that can't fit the type it ends up with is an error, not a wrap:
 
 <Snippet file="literal-range.fail.rs" />
 
@@ -43,17 +47,23 @@ An integer literal never turns into a float either: `price * 2` needs `2.0`.
 
 ## Overflow: a panic in debug, a wrap in release
 
-Adding past the top of a type is **overflow**. Rust does not leave it undefined. In a **debug build** (the default for `cargo run`, `cargo build` and `cargo test`, and what this page's runner makes) the program stops with a **panic** (an error that ends the program; [Errors](/learn/errors/)):
+Adding past the top of a type is **overflow**. Rust doesn't leave it undefined. In a **debug build** (the default for `cargo run`, `cargo build` and `cargo test`, and what this page's runner makes) the program stops with a **panic** (an error that ends the program; [Errors](/learn/errors/)):
 
 <Snippet file="overflow.panic.rs" />
 
-A **release build** (`cargo build --release`, the optimised one, [profiles](/learn/hello-world/#debug-and-release-builds)) is different. The [Rust Book](https://doc.rust-lang.org/book/ch03-02-data-types.html#integer-overflow) says that in release mode Rust "does not include checks for integer overflow that cause panics" and instead "performs two's complement wrapping", so `256` in a `u8` becomes `0`. Try it with `cargo run --release`: this page's runner builds only in debug. What decides is the `overflow-checks` setting, not the build's name: `overflow-checks = true` under `[profile.release]` in `Cargo.toml` ([Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks)), or `-C overflow-checks=on` for plain `rustc`, brings the panic back. Division is the exception: `i32::MIN / -1` panics in every build (the [Reference](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow) says these checks stay on even when `overflow-checks` is off). The Book calls relying on the wrap "an error": decide what you want, and write it.
+A **release build** (`cargo build --release`, the optimised one, [profiles](/learn/hello-world/#debug-and-release-builds)) is different, and this is the part that bites. The [Rust Book](https://doc.rust-lang.org/book/ch03-02-data-types.html#integer-overflow) says that in release mode Rust "does not include checks for integer overflow that cause panics" and instead "performs two's complement wrapping", so `256` in a `u8` becomes `0`. Try it with `cargo run --release`: this page's runner builds only in debug.
+
+What decides is the `overflow-checks` setting, not the build's name. `overflow-checks = true` under `[profile.release]` in `Cargo.toml` ([Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks)), or `-C overflow-checks=on` for plain `rustc`, brings the panic back.
+
+Division is the exception: `i32::MIN / -1` panics in every build (the [Reference](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow) says these checks stay on even when `overflow-checks` is off).
+
+The Book calls relying on the wrap "an error". Decide what you want, and write it (the methods below).
 
 When the compiler can see the overflow without running the program, it refuses to build:
 
 <Snippet file="overflow-const.fail.rs" />
 
-Four families of methods say what you want, on every integer type:
+Four families of methods say what you want on overflow, on every integer type:
 
 | Method | On overflow | `250u8` plus `10` |
 |---|---|---|
@@ -70,7 +80,7 @@ Use `checked_*` when overflow is a bug you want to report, `saturating_*` for he
 
 ## `as`: casts that never fail
 
-`as` ([spelling](/learn/declarations-types/#as-and-the-turbofish)) never fails, so it can lose information without saying so. These are its rules for integers (the "sign bit" is explained under [two's complement](#twos-complement-in-one-example)), and `check-casts.rs` asserts every row:
+`as` ([spelling](/learn/declarations-types/#as-and-the-turbofish)) never fails, which means it can lose information without a word. These are its rules for integers (the "sign bit" is explained under [two's complement](#twos-complement-in-one-example)), and `check-casts.rs` asserts every row:
 
 | Kind | You write | Result | Rule |
 |---|---|---|---|
@@ -90,29 +100,39 @@ A float cut to an integer rounds toward zero, saturates at the integer type's li
 
 <Snippet file="casts.rs" />
 
-`16777217` needs 25 bits, and an `f32` has 24 bits of precision, so it lands on `16777216`. A literal that does not fit the target of its own cast is rejected:
+`16777217` needs 25 bits, and an `f32` has 24 bits of precision, so it lands on `16777216`. A literal that doesn't fit the target of its own cast is rejected:
 
 <Snippet file="literal-cast.fail.rs" />
 
 ## `From` and `TryFrom`: conversions that say what they do
 
-`as` accepts everything. The two conversion traits (a **trait** is a set of methods a type can offer; [Traits](/learn/traits/), later) are stricter. `From` between number types exists only where no value can be lost, so it cannot fail. `TryFrom` returns a `Result` (`Ok(value)` or `Err(reason)`; [Errors](/learn/errors/)), so a value that does not fit is an `Err` you handle:
+`as` accepts everything. The two conversion traits (a **trait** is a set of methods a type can offer; [Traits](/learn/traits/), later) are stricter:
+
+- `From` between number types exists only where no value can be lost, so it can't fail.
+- `TryFrom` returns a `Result` (`Ok(value)` or `Err(reason)`; [Errors](/learn/errors/)), so a value that doesn't fit is an `Err` you handle.
 
 <Snippet file="convert.rs" />
 
-`try_into` is the same call from the value's side; the target type (here `usize`, from the annotation) picks the conversion. `unwrap` takes the value out of an `Ok` and panics on an `Err`. `.ok()` turns `Ok(v)` into `Some(v)` and any `Err` into `None`, an `Option` (a value that may be missing; [Option](/learn/option/)). Asking `From` for a conversion that can lose data is an error:
+`try_into` is the same call from the value's side; the target type (here `usize`, from the annotation) picks the conversion. `unwrap` takes the value out of an `Ok` and panics on an `Err`.
+
+`.ok()` turns `Ok(v)` into `Some(v)` and any `Err` into `None`, an `Option` (a value that may be missing; [Option](/learn/option/)). Asking `From` for a conversion that can lose data is an error:
 
 <Snippet file="from-lossy.fail.rs" />
 
-Use `i64::from(x)` (or `x.into()`) when the value always fits, `u8::try_from(x)` (or `x.try_into()`) when it might not and you must know, and `x as u8` when you want the bits cut. For a position or length from a signed value, use `usize::try_from(x)`.
+So which one?
+
+- `i64::from(x)` (or `x.into()`) when the value always fits.
+- `u8::try_from(x)` (or `x.try_into()`) when it might not and you must know.
+- `x as u8` when you want the bits cut.
+- For a position or length from a signed value, `usize::try_from(x)`.
 
 ## Floats: `NaN`, infinity and comparing
 
-`f64` is the default 64-bit IEEE-754 float; `f32` is the 32-bit one. Float division by zero is not an error, and `NaN` ("not a number") is not equal to anything, itself included:
+`f64` is the default 64-bit IEEE-754 float; `f32` is the 32-bit one. Float division by zero isn't an error, and `NaN` ("not a number") isn't equal to anything, itself included:
 
 <Snippet file="floats.rs" />
 
-`partial_cmp` returns an `Option` because floats do not always have an order: `None` for `NaN`. `total_cmp` gives every float a place (negative zero before positive zero, a positive `NaN` after everything else), so it can sort. Plain `sort()` is refused on floats:
+`partial_cmp` returns an `Option` because floats don't always have an order: `None` for `NaN`. `total_cmp` gives every float a place (negative zero before positive zero, a positive `NaN` after everything else), so it can sort. Plain `sort()` is refused on floats:
 
 <Snippet file="float-sort.fail.rs" />
 
@@ -136,25 +156,25 @@ Method calls bind tighter than unary minus, so `-7_i32.rem_euclid(2)` is `-1`: p
 
 ## `bool` and `char`
 
-A `bool` is `true` or `false`, one byte. It is not a number, so there is no `if count` ([What Rust lacks](/learn/what-rust-lacks/)) and no `wins + true`:
+A `bool` is `true` or `false`, one byte. It isn't a number, so there is no `if count` ([What Rust lacks](/learn/what-rust-lacks/)) and no `wins + true`:
 
 <Snippet file="bool-int.fail.rs" />
 
 <Snippet file="bool-add.fail.rs" />
 
-A `char` is one Unicode scalar value: any code point except the surrogates `U+D800` to `U+DFFF`, 4 bytes wide ([a char is not a byte](/learn/declarations-types/#a-char-is-not-a-byte)); `char::from_u32` returns `None` for numbers that are not one. A `u8` is a plain number, written as a byte literal (`b'a'`) for ASCII:
+A `char` is one Unicode scalar value: any code point except the surrogates `U+D800` to `U+DFFF`, 4 bytes wide ([a char is not a byte](/learn/declarations-types/#a-char-is-not-a-byte)); `char::from_u32` returns `None` for numbers that aren't one. A `u8` is a plain number, written as a byte literal (`b'a'`) for ASCII:
 
 <Snippet file="bool-char.rs" />
 
-Text is stored as UTF-8 bytes and does not index by `char`: [Strings](/learn/strings/).
+Text is stored as UTF-8 bytes and doesn't index by `char`: [Strings](/learn/strings/).
 
 ## Parsing numbers from text
 
-`as` does not accept text. `parse` does, and it returns a `Result`, because text may not be a number. The type comes from `::<i32>` ([turbofish](/learn/declarations-types/#as-and-the-turbofish)) or from where the value goes:
+`as` doesn't accept text. `parse` does, and it returns a `Result`, because text may not be a number. The type comes from `::<i32>` ([turbofish](/learn/declarations-types/#as-and-the-turbofish)) or from where the value goes:
 
 <Snippet file="parse.rs" />
 
-Spaces are not skipped (call `trim()` first). [Errors](/learn/errors/) shows how to handle the `Err`.
+Spaces aren't skipped (call `trim()` first). [Errors](/learn/errors/) shows how to handle the `Err`.
 
 ## Big numbers are not built in
 
@@ -269,15 +289,26 @@ Rust stores signed integers in two's complement: the top bit counts as a negativ
 
 <Snippet file="twos-complement.rs" />
 
-Read it top to bottom. `!` flips every bit of an integer (Rust has no `~`; on a `bool` it is logical not), so `-x` and `!x + 1` print the same bits. `-x as u8` keeps those bits and reads them as `251`; `200_u8 as i8` keeps `11001000` and reads it as `-56`. Adding one to `127` carries into the top bit and gives `-128`; adding one to `255` in a `u8` carries out of the byte and leaves `0`. Narrowing drops the high bits: `0xA1B2C` as a `u8` is `0x2c`, and `300` is `0b100101100`, which loses its top bit and leaves `0b00101100`, which is `44`.
+Read it top to bottom:
+
+- `!` flips every bit of an integer (Rust has no `~`; on a `bool` it's logical not), so `-x` and `!x + 1` print the same bits.
+- `-x as u8` keeps those bits and reads them as `251`; `200_u8 as i8` keeps `11001000` and reads it as `-56`.
+- Adding one to `127` carries into the top bit and gives `-128`; adding one to `255` in a `u8` carries out of the byte and leaves `0`.
+- Narrowing drops the high bits: `0xA1B2C` as a `u8` is `0x2c`, and `300` is `0b100101100`, which loses its top bit and leaves `0b00101100`, which is `44`.
 
 ## No implicit widening
 
-Going from `i32` to `i64` loses nothing, so why does Rust ask for `i64::from`? Because the rule is by type, not by value. A language that converts silently decides pair by pair which conversions are safe, and the decision is invisible at the call site. Java and C# convert `int` to `float` on their own. C and C++ go furthest (their programs are under "Coming from"): `u8 + u8` is promoted to `int`, so `200 + 100` is `300`, and storing that back into a `u8` gives `44`; and `-1 < 1u` is false, because the signed side becomes unsigned. Rust has neither: `u8 + u8` is `u8` ([What Rust lacks](/learn/what-rust-lacks/) shows `i32 + i64`), and a mixed comparison does not compile:
+Going from `i32` to `i64` loses nothing, so why does Rust ask for `i64::from`? Because the rule is by type, not by value. A language that converts silently decides pair by pair which conversions are safe, and the decision is invisible at the call site.
+
+Java and C# convert `int` to `float` on their own. C and C++ go furthest (their programs are under "Coming from"): `u8 + u8` is promoted to `int`, so `200 + 100` is `300`, and storing that back into a `u8` gives `44`; and `-1 < 1u` is false, because the signed side becomes unsigned.
+
+Rust has neither: `u8 + u8` is `u8` ([What Rust lacks](/learn/what-rust-lacks/) shows `i32 + i64`), and a mixed comparison doesn't compile:
 
 <Snippet file="compare-sign.fail.rs" />
 
-E0308. The help suggests converting `limit` with `try_into().unwrap()`, which panics only if `limit` does not fit in an `i32`. Which side to convert, and what happens on failure, is your decision. Every place a number changes type is searchable, and each is `From` (cannot lose), `TryFrom` (tells you) or `as` (you chose to cut). The cost is real: code that mixes `usize` counts with `i32` values has more conversions than in a language that converts for you.
+E0308. The help suggests converting `limit` with `try_into().unwrap()`, which panics only if `limit` doesn't fit in an `i32`. Which side to convert, and what happens on failure, is your decision.
+
+The payoff: every place a number changes type is searchable, and each is `From` (can't lose), `TryFrom` (tells you) or `as` (you chose to cut). The cost is real too: code that mixes `usize` counts with `i32` values has more conversions than in a language that converts for you.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 
@@ -286,11 +317,11 @@ E0308. The help suggests converting `limit` with `try_into().unwrap()`, which pa
 Open each exercise in the Playground, replace the `todo!()`, and run it until it prints `all checks passed`. Two return an `Option`: `Some(x)` is "here is the answer" and `None` is "no answer" ([Option](/learn/option/), later).
 
 <Exercise name="percent" title="A safe percentage">
-`percent(part, total)` returns `part * 100 / total`, rounded down, as a `u32`. It is `None` when `total` is 0 or when the answer does not fit in a `u32`. Doing the arithmetic in `u32` overflows for large inputs, so widen first with `u64::from`, and use `u32::try_from` for the result, with `.ok()` to get the `Option`. The check with 50 million of 100 million is the one people get wrong.
+`percent(part, total)` returns `part * 100 / total`, rounded down, as a `u32`. It's `None` when `total` is 0 or when the answer doesn't fit in a `u32`. Doing the arithmetic in `u32` overflows for large inputs, so widen first with `u64::from`, and use `u32::try_from` for the result, with `.ok()` to get the `Option`. The check with 50 million of 100 million is the one people get wrong.
 </Exercise>
 
 <Exercise name="digit-sum" title="Digit sum of any integer">
-`digit_sum(n)` adds the decimal digits of an `i64`, ignoring the sign: `-1234` gives `10`. Loop with `%` and `/`. `i64::MIN` has no positive twin, so `n.abs()` would overflow: use `unsigned_abs()`, which returns a `u64`. A digit is below 10, so turning it into a `u32` with `as` cannot cut anything.
+`digit_sum(n)` adds the decimal digits of an `i64`, ignoring the sign: `-1234` gives `10`. Loop with `%` and `/`. `i64::MIN` has no positive twin, so `n.abs()` would overflow: use `unsigned_abs()`, which returns a `u64`. A digit is below 10, so turning it into a `u32` with `as` can't cut anything.
 </Exercise>
 
 <Exercise name="checked-index" title="A checked index">

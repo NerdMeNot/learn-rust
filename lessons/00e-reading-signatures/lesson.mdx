@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-A function's **signature** is everything before the body's `{` (in a declaration, up to the `;`). The standard library's docs show signatures first, and compiler errors often point at them. Read the name, the parameters, the result, and the bounds last. This page maps your language's signatures to Rust, decodes five of them, then covers `use`, `pub` and `::`. Outputs come from Linux on 64-bit ARM with Rust 1.99.1, and each std signature is copied from the 1.99.1 docs.
+A function's **signature** is everything before the body's `{` (in a declaration, up to the `;`). You'll read a lot of them: the standard library's docs show the signature first, and compiler errors often point at one. The trick is order. Read the name, the parameters, the result, and the bounds last.
+
+First your language's signatures in Rust, then five real ones decoded, then `use`, `pub` and `::`. Outputs come from Linux on 64-bit ARM with Rust 1.99.1, and each std signature is copied from the 1.99.1 docs.
 
 ## Your language's signature, in Rust
 
@@ -19,7 +21,7 @@ Each form is compiled and run, in your language and in Rust. The next section na
 | `Max` is exported by its capital letter | `pub fn` exports |
 
 - Go's `int` is 64 bits here (the check prints `strconv.IntSize`), so the rows use `i64`.
-- A Go `func` value may change what it captured; in Rust that needs `FnMut` (an `Fn` bound gives E0594), and a plain `fn(...)` pointer cannot capture.
+- A Go `func` value may change what it captured; in Rust that needs `FnMut` (an `Fn` bound gives E0594), and a plain `fn(...)` pointer can't capture.
 - `cmp.Ordered` is a fixed list of built-in types; `PartialOrd` is a trait your own types can implement. A Go type satisfies an interface by having the methods; a Rust type needs `impl Describe for T`.
 - A `pub struct` keeps its fields private unless each is `pub`.
 
@@ -55,7 +57,7 @@ Each form is compiled and run, in your language and in Rust. The next section na
 | `fun add(line: String)` in a class | `fn add(&mut self, line: &str)` inside `impl Log` |
 | declarations are public unless marked | private unless marked `pub` |
 
-- Kotlin's `Result<String>` has a fixed failure type, `Throwable`; Rust names the error type. A method that only reads takes `&self`; Kotlin does not say which a method is.
+- Kotlin's `Result<String>` has a fixed failure type, `Throwable`; Rust names the error type. A method that only reads takes `&self`; Kotlin doesn't say which a method is.
 
 </ForLang>
 
@@ -117,7 +119,7 @@ Each form is compiled and run, in your language and in Rust. The next section na
 | `static int helper(void)`; `#include <stdio.h>` | `fn helper()` with no `pub`: private to its module; `use std::fs;` |
 
 - `int` is 32 bits on this runner (the check asserts it), so the rows use `i32`. The slice `&[i32]` carries its length, which C passes as `n`.
-- `#include` pastes a header's text; `use` only brings a name into scope. `'static` in a bound is not C's `static`.
+- `#include` pastes a header's text; `use` only brings a name into scope. `'static` in a bound isn't C's `static`.
 
 </ForLang>
 
@@ -134,13 +136,13 @@ Each form is compiled and run, in your language and in Rust. The next section na
 
 - A concept is met by any type that has the operations (a struct with `operator<=>` passes `std::totally_ordered` without saying so; the check asserts it). A Rust trait is met only by a type that says so, with `impl` or `#[derive(...)]`.
 - `std::totally_ordered` also holds for `double`; `PartialOrd` is the closer match to what `largest` uses.
-- C++ lets `bump(n)` change `n`; Rust requires `bump(&mut n)`. `&T` is like `const T&` that the compiler checks cannot outlive what it points at. The concept needs C++20 (the runner uses `-std=c++20`).
+- C++ lets `bump(n)` change `n`; Rust requires `bump(&mut n)`. `&T` is like `const T&` that the compiler checks can't outlive what it points at. The concept needs C++20 (the runner uses `-std=c++20`).
 
 </ForLang>
 
 ## One program, every piece
 
-Each helper uses one piece of signature syntax. The table names them.
+Each helper in this program uses one piece of signature syntax, and the table below names them.
 
 <Snippet file="grammar.rs" />
 
@@ -206,7 +208,9 @@ where
 pub fn entry(&mut self, key: K) -> Entry<'_, K, V, A>
 ```
 
-`K` and `V`, the key and value types, are not in the method's own `<>`. They come from the line the docs print above it, `impl<K, V, S, A> HashMap<K, V, S, A> where K: Eq + Hash, S: BuildHasher, A: Allocator`, which declares the generics for every method in that block. Its `K: Eq + Hash` is why keys must be hashable. Ignore `S`, the hasher, and `A`, the allocator: on stable Rust `A` is always `Global` (a custom one is unstable, E0658).
+Where did `K` and `V` come from? They aren't in the method's own `<>`. They come from the line the docs print above it, `impl<K, V, S, A> HashMap<K, V, S, A> where K: Eq + Hash, S: BuildHasher, A: Allocator`, which declares the generics for every method in that block. Its `K: Eq + Hash` is why keys must be hashable.
+
+You can ignore `S`, the hasher, and `A`, the allocator: on stable Rust `A` is always `Global` (a custom one is unstable, E0658).
 
 <ForLang only="go">
 
@@ -278,7 +282,9 @@ Java's nearest rule is that a lambda may use only locals that are final or effec
 pub fn read_to_string<P: AsRef<Path>>(path: P) -> Result<String>
 ```
 
-`P: AsRef<Path>` means "anything viewable as a file path": a `&str`, a `String` or a `Path`. `Result<String>` has one parameter because this `Result` is [`io::Result`](https://doc.rust-lang.org/std/io/type.Result.html), an alias for `Result<String, io::Error>`. `Box<dyn Error>` holds any error, and `?` converts into it:
+`P: AsRef<Path>` means "anything viewable as a file path": a `&str`, a `String` or a `Path`.
+
+`Result<String>` has only one parameter because this `Result` is [`io::Result`](https://doc.rust-lang.org/std/io/type.Result.html), an alias for `Result<String, io::Error>`. In the program, `Box<dyn Error>` holds any error, and `?` converts into it:
 
 <Snippet file="read-file.rs" />
 
@@ -304,7 +310,9 @@ A **path** names an item by walking through modules with `::`. A **module** (`mo
 | `pub`, `pub(crate)`, nothing | visible outside the module; visible in this crate only; private (trait items and enum variants follow their trait or enum) |
 | `str::len("abc")` against `"abc".len()` | `::` walks to a function by name; `.` calls a method on a value you hold |
 
-A private item is visible in its own module and the modules inside it: `double` has no `pub`, and `prices` still calls it through `super::`. A name used without its `use` is E0433 when it starts a path (`HashMap::new()`) and E0425 when it stands alone (a call like `max(3, 9)`). The `help:` supplies the line either way:
+A private item is visible in its own module and the modules inside it: `double` has no `pub`, and `prices` still calls it through `super::`.
+
+Use a name without its `use` and you get E0433 when the name starts a path (`HashMap::new()`) and E0425 when it stands alone (a call like `max(3, 9)`). The `help:` supplies the line either way:
 
 <Snippet file="no-use.fail.rs" />
 
@@ -344,7 +352,7 @@ With a C++20 concept (`template <std::totally_ordered T>`), g++ 14 reports the f
 
 ## What the first parameter promises
 
-`self`, `&self` and `&mut self` tell you what a call may do to the value. `finish(self)` takes the counter and does not give it back, so a second use is an error (`Counter` is not `Copy`). The note points at the `self`:
+`self`, `&self` and `&mut self` tell you what a call may do to the value. `finish(self)` takes the counter and doesn't give it back, so a second use is an error (`Counter` isn't `Copy`). The note points at the `self`:
 
 <Snippet file="use-after-self.fail.rs" />
 
@@ -352,7 +360,7 @@ With a C++20 concept (`template <std::totally_ordered T>`), g++ 14 reports the f
 
 ## `'a`: why it appears, and when it does not
 
-A reference in a result must point at something, and the compiler must know what. With one reference in the parameters, or a `&self`, it works that out, so you write no `'a`, as in `fn first_word(text: &str) -> &str`. With two references and neither of them `&self`, it cannot guess:
+A reference in a result must point at something, and the compiler must know what. With one reference in the parameters, or a `&self`, it works that out, so you write no `'a`, as in `fn first_word(text: &str) -> &str`. With two references and neither of them `&self`, it can't guess:
 
 <Snippet file="longest-missing.fail.rs" />
 
@@ -369,7 +377,7 @@ A garbage-collected language never writes this: the collector keeps whatever a r
 The first asks you to read rather than write.
 
 <Exercise name="read-calls" title="Read this: what does each call give?">
-Four short signatures (`&mut`, `impl FnMut`, a `PartialOrd` bound, an `Option` result) and the calls that use them. Say what each call gives; the checks run the real code and name the item you misread, not the right answer. Two methods you have not met: `list.first()` is the first item as an `Option<&i32>` (`None` for an empty list), and `.copied()` turns that into an `Option<i32>`.
+Four short signatures (`&mut`, `impl FnMut`, a `PartialOrd` bound, an `Option` result) and the calls that use them. Say what each call gives; the checks run the real code and name the item you misread, not the right answer. Two methods you haven't met: `list.first()` is the first item as an `Option<&i32>` (`None` for an empty list), and `.copied()` turns that into an `Option<i32>`.
 </Exercise>
 
 <Exercise name="largest" title="Largest, or nothing">
