@@ -76,7 +76,10 @@ async fn count_file(path: String) -> Result<Stats, LogError> {
 /// Reads every file at once and adds up what they contain. The results are awaited in
 /// the order of `paths`, so if several files fail, the error is the first one's.
 pub async fn summarize(paths: Vec<String>) -> Result<Stats, LogError> {
-    let handles: Vec<_> = paths.into_iter().map(|path| tokio::spawn(count_file(path))).collect();
+    let handles: Vec<_> = paths
+        .into_iter()
+        .map(|path| tokio::spawn(count_file(path)))
+        .collect();
 
     let mut total = Stats::default();
     for handle in handles {
@@ -104,7 +107,12 @@ mod tests {
             "2026-11-03T10:00:02Z WARN GET /login status=401 ms=70",
             "2026-11-03T10:00:03Z ERROR POST /orders status=500 ms=9",
         ])?;
-        let expected = Stats { error: 1, warn: 1, info: 1, slowest_ms: 70 };
+        let expected = Stats {
+            error: 1,
+            warn: 1,
+            info: 1,
+            slowest_ms: 70,
+        };
         assert_eq!(stats, expected);
         Ok(())
     }
@@ -127,7 +135,13 @@ mod tests {
     #[test]
     fn a_level_word_inside_the_message_is_not_the_level() -> Result<(), String> {
         let stats = count(&["2026-11-03T10:00:07Z WARN payment gateway said ERROR, retrying"])?;
-        assert_eq!(stats, Stats { warn: 1, ..Stats::default() });
+        assert_eq!(
+            stats,
+            Stats {
+                warn: 1,
+                ..Stats::default()
+            }
+        );
         Ok(())
     }
 

@@ -58,3 +58,24 @@ async fn main() {
     }
     println!("slowest {} ms", stats.slowest_ms);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_levels_and_the_slowest_request() {
+        let mut stats = Stats::default();
+        for line in [
+            "2026-11-03T10:00:01Z INFO GET /orders status=200 ms=12",
+            "2026-11-03T10:00:03Z WARN GET /orders/99 status=404 ms=3",
+            "2026-11-03T10:00:05Z ERROR POST /orders status=500 ms=1840",
+        ] {
+            count_line(&line.to_string(), &mut stats);
+        }
+        assert_eq!(stats.counts["ERROR"], 1);
+        assert_eq!(stats.counts["WARN"], 1);
+        assert_eq!(stats.counts["INFO"], 1);
+        assert_eq!(stats.slowest_ms, 1840);
+    }
+}

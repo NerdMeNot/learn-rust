@@ -78,3 +78,37 @@ pub async fn summarize(paths: Vec<String>) -> Result<Stats, LogError> {
     let stats = *stats.lock().unwrap();
     Ok(stats)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_levels_and_the_slowest_request() -> Result<(), String> {
+        let mut stats = Stats::default();
+        for line in [
+            "2026-11-03T10:00:01Z INFO GET /orders status=200 ms=12",
+            "2026-11-03T10:00:03Z WARN GET /orders/99 status=404 ms=3",
+            "2026-11-03T10:00:05Z ERROR POST /orders status=500 ms=1840",
+        ] {
+            count_line(line, &mut stats)?;
+        }
+        assert_eq!(
+            stats,
+            Stats {
+                error: 1,
+                warn: 1,
+                info: 1,
+                slowest_ms: 1840
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_duration_is_an_error() {
+        let mut stats = Stats::default();
+        let line = "2026-11-03T10:00:09Z INFO GET / status=200 ms=fast";
+        assert!(count_line(line, &mut stats).is_err());
+    }
+}

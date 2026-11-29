@@ -113,6 +113,25 @@ sessions:
     steps:
       - cmd: bash compare.sh
         varies: true
+  # The confident fix for the ties: a BTreeMap. The same every run, and still wrong.
+  btree-diff:
+    dir: step1-port
+    overlay:
+      fix/main.rs: snippet-btree/src/main.rs
+    steps:
+      - cmd: diff -u --label src/main.rs --label fix/main.rs src/main.rs fix/main.rs
+        show: "$ diff -u src/main.rs fix/main.rs    # file dates left out"
+        expect: any
+  btree-ties:
+    dir: step1-port
+    overlay:
+      src/main.rs: snippet-btree/src/main.rs
+    steps:
+      - cmd: "cargo build -q; for i in $(seq 20); do cargo run -q -- data/ties.csv | sed -n '2,4p' | cut -d' ' -f1 | paste -sd' '; done | sort | uniq -c"
+        show: "$ for i in $(seq 20); do cargo run -q -- data/ties.csv | sed -n '2,4p' | cut -d' ' -f1 | paste -sd' '; done | sort | uniq -c"
+      - cmd: python3 original/orders.py data/ties.csv
+      - cmd: cargo run -q -- data/ties.csv
+      - cmd: bash compare.sh
   # Step 3: types.
   types-compare:
     dir: step3-types
@@ -145,6 +164,21 @@ sessions:
     steps:
       - cmd: bash compare.sh
       - cmd: cargo clippy --all-targets -- -D warnings
+  # Push the finished-looking port: two quantities that fit in i64, whose sum does not.
+  sum-overflow:
+    dir: step5-ownership
+    steps:
+      - cmd: "printf '%s\\n' customer,item,quantity,unit_price,status 'Ana Souza,rivet,5000000000000000000,0.01,paid' 'Ana Souza,rivet,5000000000000000000,0.01,paid' > data/sum.csv"
+      - cmd: python3 original/orders.py data/sum.csv
+      - cmd: cargo run -q -- data/sum.csv; echo "exit code $?"
+        show: "$ cargo run -q -- data/sum.csv; echo \"exit code $?\""
+      - cmd: cargo run -q --release -- data/sum.csv; echo "exit code $?"
+        show: "$ cargo run -q --release -- data/sum.csv; echo \"exit code $?\""
+  sum-fixed:
+    dir: rust
+    steps:
+      - cmd: grep -n 'i128' src/lib.rs
+      - cmd: cargo run -q -- data/sum.csv
   # Step 6: tests. First the comparison test against the literal port.
   red:
     dir: step1-port

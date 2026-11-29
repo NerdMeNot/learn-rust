@@ -1,186 +1,249 @@
 ---
-title: "Project: reviewing an AI-style first draft"
-description: "Review a plausible first draft of an async Rust program step by step: Clippy lints, a real error type, fewer clones, no shared lock, and tests."
+title: "Green test, wrong answer: reviewing an AI-style Rust draft"
+description: "A Rust draft that compiles, passes its test and prints the right numbers, and is still wrong. Find each problem before the page shows it, then fix it."
+sidebar:
+  label: "Reviewing a first draft"
 ---
 
 import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-After four steps of fixes, Clippy with every guardrail lint on and `-D warnings` prints nothing, and the program still counts a `WARN` line as an error and reports `items=40` as the slowest request. Two tests, written before the fix and seen to fail, are what catch them. This page reviews one small async program in five steps, and those two bugs are why the last step is tests. How the draft and the runs were made is in the note at the end.
+You asked an assistant for a small tool: count the log levels across a few files and report the slowest request. About eighty lines come back, a test included. They compile, the test passes, and on today's logs the tool prints exactly the numbers you counted by hand.
 
-<Remember>A program that compiles and prints the right answer once has passed two checks out of many. Lints catch a set of habits by name. The rest, such as logic that is wrong on input you did not try, and a design that shares what it could hand over, you find by reading, and you pin down with a test.</Remember>
+You're about to merge it. Don't. This draft exits with code 0 when a file it was given doesn't exist. One bad line makes it panic, and then panic again in tasks that never saw the line. It counts a warning as an error, reports a 40 ms request that never happened, and compiles twelve crates it doesn't need. Once you've fixed those, the fix that comes back puts its error on the wrong line, and its tests still pass. None of that shows on the happy path, and none of it is exotic: they're the habits [Reviewing Rust an assistant wrote](/assistant/review/) lists, all in one small program.
 
-## In short
+Here's how this works. Before each reveal there's a question, and the code to answer it from. Try before you scroll. By the end you'll have a reviewed version you understand line by line, tests that were seen to fail before they passed, and the short list of questions this draft taught you to ask of every draft.
 
-- Run a draft on bad input before you trust it: here a missing file gave a panic, `files 4` and exit code 0.
-- Turn on the [guardrail lints](/assistant/guardrails/) first. On this draft they turned one default warning into nine findings.
-- Then read for what lints cannot see: searches that should be field matches, a blocking read in async code, a shared lock where each task could return its result.
-- Fix one concern per step, and rerun the same three inputs after each.
-- Write a failing test for each logic bug before you fix it.
+<Aside type="note" title="Where the drafts come from">
+The draft, and the "fix" in the middle of the page, are AI-style drafts: written for this site to show, in one place, shapes that assistants commonly hand back. They aren't the output of any particular tool or model. Every run on the page is real.
+</Aside>
 
-The program, `logstat`, reads several log files at once with Tokio and reports how many lines each level has, and the slowest request. Step 0 is a first draft of the kind an assistant might hand back: it compiles, it runs, and on the sample logs it prints the right answer. The checklist this page follows is [Reviewing Rust an assistant wrote](/assistant/review/) (or the [one-page version](/assistant/checklist/)), and the lints come from [Guardrails](/assistant/guardrails/). The ideas behind each fix have their own pages: [Errors in real apps](/build/app-errors/), [Working with the Borrow Checker](/learn/borrow-checker/), the [Tokio guide](/build/tokio/) and [Testing](/build/testing/).
+## Eighty lines and one green test
 
-The first `cargo` command downloads `tokio` and `thiserror` from crates.io, so it needs network. Each step's folder has its own committed `Cargo.lock`, which pins tokio 1.54.1 and thiserror 2.0.21.
-
-<Tree guide="project-assistant-review" dir="rust" name="logstat" title="The finished project (step 5)" notes={{"src/lib.rs":"the error type, the parser, summarize, unit tests","src/main.rs":"the command line","tests/summarize.rs":"tests on real files in a temp directory","logs":"three small sample logs","Cargo.lock":"created by Cargo, committed"}} />
-
-Each step is a complete project folder in `guides/project-assistant-review/`: `step0-draft`, `step1-lints`, `step2-errors`, `step3-ownership`, `step4-async`, and `rust` for step 5.
-
-## The input
-
-Each line is a timestamp, a level, and a message. Some lines carry a duration as `ms=`. One file has a blank line, as real logs sometimes do.
+The program is `logstat`. It takes log files as arguments, reads them all at once with Tokio, and prints how many lines each level has and the slowest request. Each line is a timestamp, a level and a message, and some carry a duration as `ms=`. Here are today's logs. One has a blank line, as real logs sometimes do:
 
 <Files guide="project-assistant-review" dir="step0-draft" files={["logs/api.log", "logs/web.log", "logs/worker.log"]} title="logs" />
 
-Counting by hand: 2 `ERROR` lines, 3 `WARN`, 7 `INFO`, and the slowest duration is 1840 ms.
-
-## Step 0: the draft
+Count them by hand: 2 `ERROR` lines, 3 `WARN`, 7 `INFO`, and the slowest request took 1840 ms. Now the draft, and what it prints:
 
 <Files guide="project-assistant-review" dir="step0-draft" files={["src/main.rs", "Cargo.toml"]} run="draft-run" />
 
-The answer is right. Read the code before trusting it, though, because it has several of the habits on the [review checklist](/assistant/review/). Here are two runs on input that is not the happy path.
+Right on every count. And the test at the bottom of the file:
 
-A file that does not exist:
+<Session guide="project-assistant-review" run="draft-test" />
+
+Green. This is the moment a review usually ends. The code is short, reads easily, and both of the checks you'd normally trust have passed. The rest of this page is about why those two checks are nearly the weakest ones you have.
+
+The first `cargo` command downloads `tokio` from crates.io, so it needs network. The project is in `guides/project-assistant-review/`, one complete folder per step: `step0-draft`, `step1-lints`, `step2-errors`, `step3-ownership`, `step4-async`, and `rust` for the finished version. Each folder's committed `Cargo.lock` pins tokio 1.54.1 (and, from step 2, thiserror 2.0.21).
+
+## Question one: what if a file isn't there?
+
+Look at the draft again before you read on. Someone runs it with a path that's mistyped, or a log that was rotated away an hour ago. What happens? Two things to decide: what it prints, and what exit code a script checking `$?` would see.
+
+Here's the run:
 
 <Session guide="project-assistant-review" run="draft-missing" />
 
-The task that reads `logs/missing.log` panics at the `unwrap()` on line 42. A panic in a spawned task does not end the program: the [`JoinHandle` docs](https://docs.rs/tokio/1.54.1/tokio/task/struct.JoinHandle.html) say that if the task panics, awaiting the handle gives "a JoinError that contains the panic". The draft awaits it with `let _ = handle.await;`, which throws that error away. So the program goes on, prints `files 4` (it counts arguments, not files read), and exits with code 0. A script that checks the exit code would think all four files were counted.
+The task that reads `logs/missing.log` panics at the `unwrap()` on line 42. If you guessed "it crashes", that's the surprise: it doesn't. A panic in a spawned Tokio task ends that task, not the program. The [`JoinHandle` docs](https://docs.rs/tokio/1.54.1/tokio/task/struct.JoinHandle.html) say that if the task panics, awaiting the handle gives "a JoinError that contains the panic". The draft awaits each handle with `let _ = handle.await;`, and `let _ =` throws that error away.
 
-A line whose duration is not a number:
+So the program carries on. It prints `files 4`, because it counts the arguments, not the files it read. It prints the totals for three files as if they were four. And it exits with **0**.
+
+That's the worst kind of failure a command-line tool can have. A person might notice the panic message scroll past. A cron job, a CI step or a shell script that checks the exit code sees success and moves on with numbers that are quietly wrong.
+
+Two habits made this, and they come as a pair: `unwrap()` on something the user controls (a path from the command line), and `let _ =` on something that can fail. Either one alone would have been caught. The `unwrap` alone would have panicked loudly if the read happened in `main`. The `let _ =` alone would have had nothing to hide.
+
+## Question two: what if one line is bad?
+
+A log line arrives with `ms=fast` instead of a number. A bug in some other service wrote it. Look at `count_line` and the loop that calls it. How many panics do you expect, and what does `main` do?
+
+The answer has a twist, so here's a hint: notice *where* `count_line` is called from, and what the task is holding when it runs.
 
 <Session guide="project-assistant-review" run="draft-bad" />
 
-This time the first panic is the `parse().unwrap()` on line 28, inside `count_line`, which runs while the task holds the mutex. A `std::sync::Mutex` whose holder panics is *poisoned*: from then on `lock()` returns an error, and every `lock().unwrap()` on it panics too. Here two other tasks hit it on line 44, then `main` on line 53, and the program exits with 101. Which tasks reach the lock after the poisoning depends on thread scheduling, so the number of `PoisonError` lines can change from run to run.
+The first panic is the `parse().unwrap()` on line 28, as you'd expect. Then come more, and they aren't about the bad line at all.
 
-## Step 1: turn on the guardrails
+`count_line` runs inside `let mut stats = stats.lock().unwrap();`, so the task panicked while it was holding the mutex. A `std::sync::Mutex` whose holder panics is *poisoned*. From then on, `lock()` returns an error instead of a guard, because the data inside may have been left half-updated. Every other `lock().unwrap()` on that mutex now panics too: here another task's on line 44, then `main`'s on line 53. The program exits with 101.
 
-First, what Clippy finds with its default lints, on the same draft. The command keeps one line per lint, with how many times it fired:
+How many `PoisonError` lines you get depends on which tasks reach the lock after the first panic, and that's down to thread scheduling. The count can change from run to run. One bad byte in one file now takes out every task that touches the shared state, and the only line in the output that names the real problem is the first one.
+
+This is the first look at the draft's real design problem. The lock is held for longer than the data needs it: through a parse, through code that can fail. Every task shares one mutable value, so every task can be taken down by one task's mistake. Keep that in mind, because the fix for it isn't a better lock.
+
+## Ask the linter
+
+The obvious next move is to ask Clippy. With its default lints, on the draft as it is, the command below prints one line per lint that fired, with how many times:
 
 <Session guide="project-assistant-review" run="draft-clippy" />
 
-One warning: `ptr_arg`, for the `&String` parameter. It is in Clippy's default set; the rest of what the draft does is legal and, for Clippy's defaults, unremarkable. The `[lints]` table in `Cargo.toml` changes that. This is the table from [Guardrails](/assistant/guardrails/), plus two lines for this program ([the `[lints]` section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section) in the Cargo book):
+One warning, `ptr_arg`, for the `&String` parameter. Everything you've just watched go wrong is legal Rust, and for Clippy's defaults it's unremarkable.
+
+The `[lints]` table in `Cargo.toml` changes that. This is the table from [Guardrails](/assistant/guardrails/), plus two lines for this program ([the `[lints]` section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section) in the Cargo book):
 
 <Files guide="project-assistant-review" dir="step1-lints" files={["Cargo.toml"]} />
 
-The lints are set to `warn` so they don't stop you while you work. CI runs Clippy with `-D warnings`, which turns every warning into an error, so nothing merges with one left. The code is the draft, unchanged:
+The lints are `warn`, so they don't stop you while you work. CI runs Clippy with `-D warnings`, which turns every warning into an error, so nothing merges with one left. Same code, the draft unchanged:
 
 <Session guide="project-assistant-review" run="lints" />
 
-Nine findings, in a form you can act on:
+<Session guide="project-assistant-review" run="lints-count" />
+
+Nine findings, each one something you can act on:
 
 | Lint | Where | What it means here |
 |---|---|---|
-| `unwrap_used` (5) | lines 23 (twice), 42, 44, 53 | each one is a panic waiting for input that is not perfect |
-| `let_underscore_must_use` | line 50 | the `Result` from the task, panic included, is thrown away |
+| `unwrap_used` (5) | lines 23 (twice), 42, 44, 53 | each is a panic waiting for input that isn't perfect: all four panics you've just seen are on this list |
+| `let_underscore_must_use` | line 50 | the `Result` from the task, panic included, is thrown away: question one |
 | `cast_possible_truncation` | line 29 | `ms as u32` cuts off a value above `u32::MAX` without a word |
 | `clone_on_ref_ptr` | line 40 | `stats.clone()` copies a pointer, not the data; `Arc::clone(&stats)` says so |
 | `ptr_arg` | line 10 | `&String` where `&str` will do |
 
-`unwrap_used`, `let_underscore_must_use` and `clone_on_ref_ptr` are in Clippy's `restriction` group, and `cast_possible_truncation` is in `pedantic`; none of them is on unless you ask for it ([Clippy's lint list for 1.99](https://clippy.rust-lang.org/rust-1.99.0/index.html), checked in November 2026). The default-only run above shows the same thing from the other side: without the table, the draft got one warning.
+`unwrap_used`, `let_underscore_must_use` and `clone_on_ref_ptr` are in Clippy's `restriction` group, and `cast_possible_truncation` is in `pedantic`. None of them is on unless you ask for it ([Clippy's lint list for 1.99](https://clippy.rust-lang.org/rust-1.99.0/index.html), checked in November 2026). That's the whole reason the default run found one thing.
 
-`await_holding_lock` is not in the table because it is on by default: it is in the `suspicious` group, and the lint list describes it as checking "for calls to `await` while holding a non-async-aware `MutexGuard`". The draft does not trigger it. Step 4 shows why, and what the compiler does instead.
+One lint you might expect isn't in the table: `await_holding_lock`. It's on by default, in the `suspicious` group, and the lint list says it checks "for calls to `await` while holding a non-async-aware `MutexGuard`". The draft doesn't trigger it, because the draft never awaits while it holds the lock. Step 4 shows what happens when it tries.
 
-### What the lints did not find
+## What no lint will tell you
 
-Lints match shapes of code. They do not know what the program is for. Reading the draft with the checklist next to it finds these, and no lint above names any of them:
+Lints match shapes of code. They don't know what the program is for. So here's the harder question. With the checklist's headings in mind (who owns this, what can fail, what blocks, what was added that nobody asked for), read the draft once more and write down what's still wrong. There are at least six things, and two of them print wrong numbers.
 
-1. **The level check is a search.** `line.contains("ERROR")` is true for a `WARN` line whose message mentions an error, and `ERROR` is checked first. The sample logs have no such line, so the happy path hides it.
-2. **The duration check is a search too.** `line.find("ms=")` also finds the `ms=` at the end of `items=`. Same story: the sample logs don't have one.
-3. **A blocking read inside async code.** `std::fs::read_to_string` blocks the thread it runs on. Inside a Tokio task, that thread is one of the runtime's own. The [Tokio docs](https://docs.rs/tokio/1.54.1/tokio/index.html#cpu-bound-tasks-and-blocking-code) explain that tasks are swapped "only at `.await` points", so code that runs a long time without one "will prevent other tasks from running". Clippy does not know which functions block.
-4. **A shared lock where none is needed.** Every task locks the same `Arc<Mutex<Stats>>` once per line. Each file's counts could be added up in its own task and handed back when it finishes, with no lock at all.
-5. **Clones and allocations to fit a type.** `paths.clone()` copies the whole list so `paths.len()` still works later. `line.to_string()` makes a new `String` for every line, only to pass it as `&String`. `level.to_string()` allocates a map key per line, for what is really three counters. Clippy flagged the `&String`, not the allocations made to fit it.
-6. **`features = ["full"]`.** The [tokio docs](https://docs.rs/tokio/1.54.1/tokio/index.html#feature-flags) say `full` "enables all features listed below except `test-util` and unstable features". This program needs three.
+Here's the list.
+
+1. **The level check is a search.** `line.contains("ERROR")` is true for any line with `ERROR` anywhere in it, and it's checked first. A `WARN` line whose message says `gateway said ERROR` is counted as an error. Today's logs have no such line, so the happy path hides it.
+2. **The duration check is a search too.** `line.find("ms=")` also finds the `ms=` at the end of `items=`. A line with `items=40 ms=12` reports 40 as its duration. Same story: today's logs don't have one.
+3. **A blocking read inside async code.** `std::fs::read_to_string` blocks the thread it runs on, and inside a Tokio task that thread is one of the runtime's own. The [Tokio docs](https://docs.rs/tokio/1.54.1/tokio/index.html#cpu-bound-tasks-and-blocking-code) explain that tasks are swapped "only at `.await` points", so code that runs a long time without one "will prevent other tasks from running". Clippy doesn't know which functions block.
+4. **A shared lock where none is needed.** Every task locks the same `Arc<Mutex<Stats>>` once per line, which is what let one bad line poison all of them. Each file's counts could be added up in that file's own task and handed back when it finishes, with no lock at all.
+5. **Clones that hide the design.** Ask of every `.clone()`: why does this value need two owners? `stats.clone()` is a second owner of shared mutable state, made once per task, because the design shares where it could hand over. `paths.clone()` copies the whole list so that `paths.len()` still works at the end, to print a number that's wrong anyway. `line.to_string()` makes a new `String` for every line only to pass it as `&String`, and `level.to_string()` allocates a map key per line for what is really three counters. Clippy flagged the `&String`, not the allocations made to fit it, and not the shared design behind the first clone.
+6. **A dependency nobody needed.** `features = ["full"]`. The [tokio docs](https://docs.rs/tokio/1.54.1/tokio/index.html#feature-flags) say `full` "enables all features listed below except `test-util` and unstable features". Here's what that brings into the build, tokio and everything under it, one line:
+
+<Session guide="project-assistant-review" run="draft-deps" />
+
+Nineteen crates. `mio` and `socket2` are for networking, `signal-hook-registry` for Unix signals, `parking_lot` and `bytes` for features this program never calls. Each one is code you compile, audit and update. The program needs three features: a multi-threaded runtime, the `#[tokio::main]` macro, and files.
+
 7. **`files 4`** counts the arguments, not the files that were read.
-8. **No tests**, so none of the above is checked by anything.
+8. **The test only tests the happy path.** It feeds `count_line` three well-formed lines and checks the counts. Nothing in it could fail on any of the problems above, which is why it passed.
 
-Steps 2 to 4 fix one concern each. The draft has no tests, so until step 5 the check on each step is the same set of runs: the happy path, a missing file, and a bad line. Items 1 and 2 are left alone on purpose until step 5, where a test is written first and seen to fail on them.
+<Remember>A program that compiles and passes its own test has passed the two checks most likely to pass. Lints catch a set of habits by name. The rest, the logic that's wrong on input you didn't try and the design that shares what it could hand over, you find by reading, and you pin down with a test that fails first.</Remember>
 
-## Step 2: errors
+From here the review fixes one concern per step, and reruns the same inputs after each: the happy path, a missing file, and a bad line. Problems 1 and 2 are left alone on purpose until the last step, where a test is written first and seen to fail on them.
 
-The draft has two ways to fail, and both panic. This step gives them names. A library function returns a `Result` with its own error type, and `main` decides what the user sees. That needs a library, so the code moves to `src/lib.rs` and `main.rs` becomes the command line, the split described in [Project structure](/further/project-structure/#a-library-and-programs-in-one-package). The error type uses `thiserror` ([Errors in real apps](/build/app-errors/)), added in `Cargo.toml` as `thiserror = "2.0.21"`:
+## Paste the warnings back
 
-<Files guide="project-assistant-review" dir="step2-errors" files={["src/lib.rs", "src/main.rs"]} run="errors-run" />
+The fastest-looking route from here is to paste Clippy's nine warnings back into the chat and ask for a fix. The answer that comes back for this kind of request usually looks like the file below: a real error type with `thiserror` ([Errors in real apps](/build/app-errors/)), `?` instead of `unwrap()`, and the code split into a library and a command line ([Project structure](/further/project-structure/#a-library-and-programs-in-one-package)), so `main` decides what the user sees. It even adds a second test. Here's that fix, with the `main.rs` it came with:
 
-What changed, and why:
+<Files guide="project-assistant-review" dir="snippet-fix" files={["src/lib.rs"]} title="the assistant-style fix: src/lib.rs" />
+
+<Files guide="project-assistant-review" dir="step2-errors" files={["src/main.rs"]} />
+
+Run the tests, and the two inputs that broke the draft. This time the bad line is the third line of a three-line file:
+
+<Session guide="project-assistant-review" run="fix-run" />
+
+Two tests, green. The missing file is now an error that names the file and its cause, with exit code 1. The bad duration is now an error too, not a cascade of panics.
+
+Stop here and read the last error message again, then look at the `printf` that made the file. Is everything that message says true?
+
+The bad line is the third line. The message says line 2. The last command prints line 2: a perfectly good request that took 4 ms. Someone who opens the file at the line the error names finds nothing wrong with it, and starts doubting the tool, or the file.
+
+It's an off-by-one, the oldest bug there is. `enumerate()` counts from 0 and every editor counts lines from 1, so the error needed `line: i + 1` and got `line: i`. Look at what the tests check: `count_line` on good lines, and that `count_line` returns an error on a bad one. The line number is worked out one function up, in `summarize`, and no test calls `summarize`. Both tests pass whether the number is right or wrong. They test the part that was easy to test.
+
+This is what makes "paste the warnings back" a trap rather than a review. The fix answered the warnings, and you can watch it work: Clippy's count drops from nine to five (the count is a little further down). Nothing in that loop asks whether the new code is right, and the new code is where new bugs live.
+
+### The fix, reviewed
+
+Step 2 is that file with `i + 1`. Every other change in it is one you'd want:
 
 - **`LogError` has one variant per way to fail.** `Read` keeps the `io::Error` as its `#[source]`, so the message can say which file and the cause stays available. `BadDuration` says which file, which line and what text it found. `Task` holds a `JoinError`, so a task that panics is now an error the caller sees, not something lost.
 - **`handle.await??`** replaces `let _ = handle.await;`. The first `?` is the `JoinError` (did the task finish?), the second is the task's own `Result` (did reading and counting work?).
-- **`main` prints the error and its causes**, then returns `ExitCode::FAILURE`, so the missing file gives exit code 1 and a message, not a panic and exit code 0. The loop over `source()` is what prints the `caused by:` line.
-- **`slowest_ms` is a `u64`.** The parse gives a `u64`, and there was no reason to narrow it, so the cast is gone rather than replaced.
+- **`main` prints the error and its causes**, then returns `ExitCode::FAILURE`. The loop over `source()` is what prints the `caused by:` line.
+- **`slowest_ms` is a `u64`.** The parse gives a `u64`, and there was no reason to narrow it, so the cast is gone rather than replaced with `try_from`.
 - **`unwrap_or("")`** on the text after `ms=`: a line that ends in `ms=` is a bad duration with empty text, not a panic.
 
-The happy path prints the same numbers as the draft. Clippy, with one line per remaining lint:
+<Session guide="project-assistant-review" run="errors-run" />
+
+Line 3, as it should be. Nothing pins that number yet; the last step writes the test that does, and shows it failing on this exact bug. Clippy now:
 
 <Session guide="project-assistant-review" run="errors-count" />
 
-The two `unwrap_used` are both `stats.lock().unwrap()`. The parse error no longer panics, so it can no longer poison the mutex; step 4 removes the mutex, and the unwraps with it. The two `ptr_arg` are `count_line(line: &String)` and the new `summarize(paths: &Vec<String>)`, which step 3 fixes.
+The two `unwrap_used` are both `stats.lock().unwrap()`. The parse error no longer panics, so it can no longer poison the mutex, but the lock is still there. The two `ptr_arg` are `count_line(line: &String)` and the new `summarize(paths: &Vec<String>)`.
 
-## Step 3: ownership
+## Every clone is a question
 
-This step removes the copies the draft made to keep the borrow checker quiet, and the ones that were never needed. The test for each is: who needs to own this value, and for how long?
+This step removes the copies the draft made to keep the borrow checker quiet, and the ones that were never needed. The test for each is the question from the reading list: who needs to own this value, and for how long?
 
 <Files guide="project-assistant-review" dir="step3-ownership" files={["src/lib.rs", "src/main.rs"]} run="ownership-run" />
 
-- **`summarize` takes `Vec<String>` by value.** Each task must own its path, because `tokio::spawn` needs a future that does not borrow from the caller (`'static`). The draft got there by cloning the whole list. Moving the list in and handing each `String` to its task gives every task its path with no copy. `main` counts the paths before it gives them away.
-- **`count_line` takes `&str`.** A `&str` can point into the file's contents, so `line.to_string()` goes away with the `&String`. That is `ptr_arg`'s suggestion; the allocation it removes is the part Clippy did not point at.
+- **`summarize` takes `Vec<String>` by value.** Each task must own its path, because `tokio::spawn` needs a future that doesn't borrow from the caller (`'static`). The draft got there by cloning the whole list. Moving the list in and handing each `String` to its task gives every task its path with no copy. `main` counts the paths before it gives them away.
+- **`count_line` takes `&str`.** A `&str` can point straight into the file's contents, so `line.to_string()` goes away with the `&String`. That's `ptr_arg`'s suggestion; the allocation it removes is the part Clippy didn't point at.
 - **`Stats` is three counters and a maximum.** The `HashMap<String, usize>` needed a `String` key per line. Plain fields need nothing, and since every field is a number the struct can derive `Copy`, so `*stats.lock().unwrap()` copies it out with no `.clone()`.
-- **`Arc::clone(&stats)`**, as `clone_on_ref_ptr` asked. It does the same thing as `stats.clone()`, and reads as what it is: one more pointer to the same mutex.
+- **`Arc::clone(&stats)`**, as `clone_on_ref_ptr` asked. It does the same thing as `stats.clone()`, and it reads as what it is: one more pointer to the same mutex.
 - **The errors take the path by move.** `return Err(LogError::Read { path, source })` can move `path` because nothing uses it after a `return`. The `map_err` closures in step 2 had to clone it, since a closure that moved it would leave nothing for the code after it.
+
+The draft's test came along, rewritten for the new `Stats`, and it still passes. It will pass at every step of this review. Hold on to that, because it means the test has never once had a chance to fail.
 
 [Working with the Borrow Checker](/learn/borrow-checker/) has more fixes of this kind, and the [Idioms lesson](/learn/idioms/#habits-that-look-like-idioms) has a section on `.clone()` used as a habit.
 
 <Session guide="project-assistant-review" run="ownership-count" />
 
-Two left, both on the lock.
+Two left, and they're both the lock. One clone is still standing too: `Arc::clone`. It's honest now, but it's still a second owner of shared mutable state, and that's the design problem the next step removes.
 
-## Step 4: async
+## The obvious fix doesn't compile
 
 Two problems are left from the reading list: the blocking read, and the shared lock.
 
-The obvious fix for the read is `tokio::fs::read_to_string(&path).await`. In step 3's code that puts an `.await` inside the task, while the task holds the `std::sync::Mutex` guard, if the lock is taken first. Here is that version:
+The obvious fix for the read is a one-word change: `tokio::fs::read_to_string(&path).await`. Here's what that does in step 3's code, if the task takes the lock first and then reads, which is the order a quick edit tends to produce:
 
 <Files guide="project-assistant-review" dir="snippet-lock" files={["src/lib.rs"]} />
 
 <Session guide="project-assistant-review" run="lock-across-await" />
 
-`tokio::spawn` refuses it. Its [docs](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn.html) say "the task supplied to `spawn` must implement `Send`", and a `std::sync::MutexGuard` is not `Send`, so a future that keeps one across an `.await` is not either. This is why the draft never triggered `await_holding_lock`. The lint matters for futures the compiler does not check for `Send`, such as one that is awaited directly instead of spawned. The [Tokio guide](/build/tokio/#a-lock-held-across-an-await) has a program that compiles that way and hangs on a single-threaded runtime.
+`tokio::spawn` refuses it. Its [docs](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn.html) say "the task supplied to `spawn` must implement `Send`", and a `std::sync::MutexGuard` isn't `Send`, so a future that keeps one across an `.await` isn't either. The compiler has caught the lock being held too long, at the point where "too long" means "across a pause in which any other task could run". That's also why the draft never triggered `await_holding_lock`: the lint is for futures the compiler doesn't check for `Send`, such as one that's awaited directly instead of spawned. The [Tokio guide](/build/tokio/#a-lock-held-across-an-await) has a program that compiles that way and hangs on a single-threaded runtime.
 
-The fix here is not a different lock. The tasks don't need to share anything:
+The tempting next step is a different lock, `tokio::sync::Mutex`, whose guard can be held across an `.await`. It would compile. It would also keep the design that let one bad line take down every task. The tasks don't need to share anything:
 
 <Files guide="project-assistant-review" dir="step4-async" files={["src/lib.rs", "Cargo.toml"]} run="async-run" />
 
-- **`count_file` owns its `Stats`.** It reads one file, counts it into a local value and returns it. The task's return value is the hand-over, so there is no `Arc`, no `Mutex`, and no `lock().unwrap()`.
-- **`summarize` adds up the results** with `Stats::add`, in the order of `paths`. The tasks run concurrently; awaiting the handles in order only decides which error is reported when several files fail. It is the first one in argument order, every run.
+- **`count_file` owns its `Stats`.** It reads one file, counts it into a local value and returns it. The task's return value is the hand-over, so there's no `Arc`, no `Mutex` and no `lock().unwrap()`, and a bad line in one file can't touch another file's counts.
+- **`summarize` adds up the results** with `Stats::add`, in the order of `paths`. The tasks run concurrently; awaiting the handles in order only decides which error is reported when several files fail. It's the first one in argument order, every run.
 - **`tokio::fs::read_to_string`.** The [`tokio::fs` docs](https://docs.rs/tokio/1.54.1/tokio/fs/index.html) say it uses ordinary blocking file operations behind the scenes, run on Tokio's blocking thread pool with `spawn_blocking`, so the runtime's own threads stay free. ([Async Basics](/learn/async-basics/#many-tasks-on-one-thread-and-blocking) shows what blocking one of them does.)
-- **Three tokio features** instead of `full`: `rt-multi-thread` and `macros` for `#[tokio::main]`, and `fs`.
+- **Three tokio features** instead of `full`: `rt-multi-thread` and `macros` for `#[tokio::main]`, and `fs`. The dependency tree, the same command as before:
 
-The same three runs give the same results as step 2. And Clippy, with `-D warnings` as CI would run it, prints nothing and exits with 0:
+<Session guide="project-assistant-review" run="async-deps" />
+
+Seven crates instead of nineteen, and every one of them is there for something the program does.
+
+The same runs give the same results as step 2. And Clippy, with `-D warnings` as CI would run it, prints nothing and exits with 0:
 
 <Session guide="project-assistant-review" run="async-clippy" />
 
-That is where "paste the warnings back until it is clean" would stop. The two logic bugs from the reading list are still in `count_line`, word for word as in the draft.
+That's where "paste the warnings back until it's clean" would stop, and it would stop with a clean bill of health. The program is better in every way you've measured. Problems 1 and 2 from the reading list are still in `count_line`, word for word as in the draft.
 
-## Step 5: tests
+## Tests that fail first
 
-Write the tests for those two bugs first, against step 4's code, and watch them fail. A test that has never failed has not shown it can catch anything.
+Write the tests for those two bugs first, against step 4's code, and watch them fail. A test that has never failed hasn't shown it can catch anything. That's exactly the draft's test: green on the first run, green at every step since, and never in a position to be anything else.
 
 <Files guide="project-assistant-review" dir="snippet-edge" files={["edge_cases.rs"]} />
 
 <Session guide="project-assistant-review" run="edge-red" />
 
-Both fail, with the numbers that show the bug. The `WARN` line that mentions an error was counted as `error: 1`. And the slowest request is 40, from `items=40`, not 12. The draft's `count_line` gives the same answers: step 4 only changed how it takes its argument and where the counts go, not how it reads a line.
+Two pass (the two tests carried along since step 2) and two fail, with the numbers that show each bug. The `WARN` line that mentions an error was counted as `error: 1`. The slowest request is 40, from `items=40`, not 12. Step 4 never changed how a line is read, only how `count_line` takes its argument and where the counts go, so the draft's `count_line` gives the same wrong answers.
 
 The fix reads the line as fields, which is what the format is:
 
 <Files guide="project-assistant-review" dir="rust" files={["src/lib.rs"]} />
 
-The level is the second field, so `fields.nth(1)` is compared with `"ERROR"`, `"WARN"` and `"INFO"` exactly. The duration is the field that *starts* with `ms=`: `strip_prefix` returns the rest only if the field begins with it, and `find_map` stops at the first field where it does. The two edge-case tests are now in the `tests` module with three more: a normal line of each level, blank and unknown lines, and a bad duration. They call `count_line` directly, so they need no files and no runtime.
+The level is the second field, so `fields.nth(1)` is compared with `"ERROR"`, `"WARN"` and `"INFO"` exactly. The duration is the field that *starts* with `ms=`: `strip_prefix` returns the rest only if the field begins with it, and `find_map` stops at the first field where it does. The two edge-case tests are now in the `tests` module with three more: a normal line of each level, blank and unknown lines, and a bad duration that checks the text it reports, not just that there was an error. They call `count_line` directly, so they need no files and no runtime.
 
-The integration test runs `summarize` the way `main` does, on real files ([Testing](/build/testing/) covers the `tests/` folder). Each test makes its own directory under the system's temp folder, named with the process id so two runs don't share one, and a `Drop` removes it when the test ends, the pattern from [Files and I/O](/learn/files-io/#temporary-files-that-clean-up). The tests return a `Result` and use `?` instead of `unwrap()`, so they follow the same lint table as the program:
+### The test the line number needed
+
+The off-by-one lived in the code the unit tests can't reach, so it needs a test that runs `summarize` the way `main` does, on real files ([Testing](/build/testing/) covers the `tests/` folder). Each test makes its own directory under the system's temp folder, named with the process id so two runs don't share one, and a `Drop` removes it when the test ends, the pattern from [Files and I/O](/learn/files-io/#temporary-files-that-clean-up). The tests return a `Result` and use `?` instead of `unwrap()`, so they follow the same lint table as the program:
 
 <Files guide="project-assistant-review" dir="rust" files={["tests/summarize.rs"]} />
 
-All eight tests, with `--test-threads=1` so the lines print in a fixed order:
+`a_bad_line_names_its_file_and_line` compares the whole message, line number included. To see that it can catch the bug from the assistant-style fix, put the bug back:
+
+<Session guide="project-assistant-review" run="offbyone-red" />
+
+Caught, with both messages side by side: `line 1` where the bad line is line 2. (The folder name holds the process id, so it changes from run to run.) That's the test the fix's own tests weren't: it checks the value a person will read, not only that something went wrong.
+
+With the code as it should be, all eight tests, with `--test-threads=1` so the lines print in a fixed order:
 
 <Session guide="project-assistant-review" run="test" />
 
@@ -190,49 +253,56 @@ The two `running 0 tests` blocks are the binary, which has no tests, and the doc
 
 ## Before and after
 
-| | Step 0, the draft | Step 5 |
+| | The draft | The reviewed version |
 |---|---|---|
+| Its own tests | 1, green, could not fail on any bug here | 8, three of them seen to fail on the bug they're for |
 | Missing file | a panic message, `files 4`, exit code 0 | `error: cannot read logs/missing.log` and its cause, exit code 1 |
-| Bad duration | a panic, then more from the poisoned lock, exit code 101 | `error: logs/bad.log, line 1: duration "fast" is ...`, exit code 1 |
+| Bad duration | a panic, then more from the poisoned lock, exit code 101 | `error: logs/bad.log, line 3: duration "fast" is ...`, exit code 1 |
 | A task that panics | thrown away by `let _ =` | a `LogError::Task` the caller sees |
+| Line in an error | none (the fix that came back said line 2 for line 3) | the line number an editor shows (integration test) |
 | `WARN ... said ERROR` | counted as an error | counted as a warning (test) |
 | `items=40 ms=12` | slowest is 40 | slowest is 12 (test) |
 | Reading files | `std::fs` on the runtime's threads | `tokio::fs`, on the blocking pool |
 | Sharing | `Arc<Mutex<Stats>>`, locked once per line | none: each task returns its own `Stats` |
 | Copies | the path list, every line, every level name | none on the happy path |
 | `ms` | `u64` cast to `u32` | `u64` throughout |
-| tokio features | `full` | `rt-multi-thread`, `macros`, `fs` |
+| tokio | `full`: 19 crates | three features: 7 crates |
 | Clippy with the table and `-D warnings` | 9 errors | clean |
-| Tests | none | 5 unit tests, 3 on real files |
 
-Lints found nine things in the draft, by name, in seconds. Reading found eight more, and two of them were wrong answers that the happy path hid. Neither found everything, and they found different things.
+Lints found nine things in the draft, by name, in seconds. Reading found eight more, and three of them, the two searches and the line number, were wrong answers that every run on today's logs hid. Neither found everything, and they found different things.
 
-## What we would still check by hand
+## The checklist this draft earned
 
-The program is better, not finished. These are the questions a reviewer would still ask, and none of them has a lint or a test on this page:
+Every item below is a line on the site's [one-page checklist](/assistant/checklist/), which has the full list with a run for each. These are the ones this draft needed, in the order it needed them:
 
-- **Is the format really `<time> <LEVEL> ...`?** The parser now trusts it exactly. A log that writes `[ERROR]` or `error` is skipped without a word, as unknown lines are. Whether that should be an error, a count of "other", or a warning is a decision about the logs you have, not about Rust.
-- **How big are the files?** `read_to_string` holds a whole file in memory. For logs of gigabytes, read line by line with a buffered reader instead.
-- **How many files?** There is one task per argument and no limit. A shell glob over a big directory could open thousands of files at once. The [indexer project](/projects/indexer/) bounds this with a semaphore.
-- **What happens after the first error?** `summarize` returns as soon as one handle gives an error. The other tasks are not cancelled: the `JoinHandle` docs say a dropped handle's task "continues running in the background and its return value is lost". Here the program exits right after, so it does no harm, but in a long-running service it would.
+- **Run it on bad input before you read it closely:** a missing file, a malformed line, no arguments. Watch the exit code, not just the output.
+- **`unwrap()` on input the caller controls**, and **`let _ =` on anything that can fail.** Together they turned a crash into a silent success.
+- **Every `.clone()` is a question:** why does this need two owners? Here the answer was "because the design shares state it could hand over".
+- **`Arc<Mutex<_>>` collecting results from tasks:** let each task return its result. A lock held through code that can fail is a lock every task can lose.
+- **Blocking calls in async code,** and **`tokio` with `full`.** Name the features you use; count what `full` costs with `cargo tree`.
+- **Read what the tests check, not that they pass.** The draft's test, and the fix's tests, could not have failed on any bug on this page.
+- **Review the fix like a new draft.** Pasting the warnings back made them go away and brought an off-by-one with it.
+
+## What you built, and what's next
+
+You started with a draft that two checks said was fine, and you've ended with one that handles a missing file, a bad line and a panicking task as errors a script can see, shares nothing between tasks, compiles seven crates instead of nineteen, and has tests for its three silent bugs that you watched fail before they passed. You found three bugs that no run on the sample logs could have shown you.
+
+The three things to remember:
+
+1. **The happy path is the least informative run there is.** It's the one the author already tried. Run a draft on the input it wasn't written for before you trust any of its output, and check the exit code.
+2. **Lints and reading find different things.** Turn the [guardrail lints](/assistant/guardrails/) on first, because they're free. Then read for what they can't see: searches that should be field matches, shared state that could be handed over, a dependency nobody needed.
+3. **A test counts once you've seen it fail.** Write the test for a bug before you fix it, against the code that has the bug. A test that came with the code tells you what its author thought to check, and nothing more.
+
+What to read next on this site: [Reviewing Rust an assistant wrote](/assistant/review/) has each habit from this page with a run of its own, [Guardrails](/assistant/guardrails/) sets the lints and CI up once, and [Porting a program to Rust with an assistant](/projects/port-with-assistant/) takes the same review to a whole program, with the original as the test. For the Rust underneath: [Errors in real apps](/build/app-errors/), the [Tokio guide](/build/tokio/), [Testing](/build/testing/) and [More testing](/further/testing-more/).
+
+What this doesn't handle yet:
+
+- **Formats it doesn't know.** The parser trusts `<time> <LEVEL> ...` exactly. A log that writes `[ERROR]` or `error` is skipped without a word, as unknown lines are. Whether that should be an error, a count of "other" or a warning is a decision about your logs, not about Rust. A good first exercise: add an `other` counter, and a test with a `DEBUG` line.
+- **Big files.** `read_to_string` holds a whole file in memory. For logs of gigabytes, read line by line with `tokio::io::BufReader` and `lines()`; `Stats` and `count_line` don't need to change.
+- **Many files.** There's one task per argument and no limit, so a shell glob over a big directory could open thousands of files at once. The [indexer project](/projects/indexer/) bounds this with a semaphore.
+- **What happens after the first error.** `summarize` returns as soon as one handle gives an error. The other tasks aren't cancelled: the `JoinHandle` docs say a dropped handle's task "continues running in the background and its return value is lost". Here the program exits right after, so it does no harm. In a long-running service it would.
 - **No arguments** prints all zeros and exits with 0. A usage message would be kinder.
-- **Do the numbers mean what the report says?** "slowest" is the largest `ms=` on a counted line. Whether a line without a level should count towards it is a product question.
 
-## What to try next
-
-1. **Make unknown levels visible.** Add an `other` counter, and a test with a `DEBUG` line. Then decide whether `main` should print it.
-2. **Read line by line.** Replace `read_to_string` with `tokio::io::BufReader` and `lines()`, and keep the tests passing. The `Stats` and `count_line` don't change.
-3. **Bound the work.** Put a `Semaphore` in `summarize`, as in the [indexer project](/projects/indexer/), and test that at most N files are open at once.
-4. **Report every bad file.** Collect all the errors instead of returning the first, and print them all. Decide what the exit code should be when some files were fine.
-5. **Port a program of your own.** [Port a program with an assistant](/projects/port-with-assistant/) takes a Go or Python program to Rust with an assistant, with the same review at each step.
-
-## Read more
-
-- On this site: [Reviewing Rust an assistant wrote](/assistant/review/), the [one-page checklist](/assistant/checklist/), [Guardrails](/assistant/guardrails/), [Port a program with an assistant](/projects/port-with-assistant/), [Errors in real apps](/build/app-errors/), the [Tokio guide](/build/tokio/), [Testing](/build/testing/) and [More testing](/further/testing-more/).
-- [Clippy's lint list for Rust 1.99](https://clippy.rust-lang.org/rust-1.99.0/index.html), with each lint's group and default level.
-- [The `[lints]` section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section) of the Cargo book.
-- [`tokio::task::spawn`](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn.html), [`JoinHandle`](https://docs.rs/tokio/1.54.1/tokio/task/struct.JoinHandle.html) and [`tokio::fs`](https://docs.rs/tokio/1.54.1/tokio/fs/index.html).
-
-<Aside type="note" title="How this page was made">
-The draft in step 0 was written for this site, to show typical shapes in one place. It is not the output of any particular tool or model. Every program, warning and test result on this page comes from a real run in the site's image, with Rust 1.99.1 on Linux (ARM64), tokio 1.54.1 and thiserror 2.0.21, as pinned in each step's `Cargo.lock`. The project is the guide `project-assistant-review` in the site's repository. The Clippy lint groups and the documentation quoted were checked in November 2026.
+<Aside type="note" title="How this article was checked">
+The draft in step 0 and the fix in the middle of the page were written for this site, to show typical shapes in one place. They aren't the output of any particular tool or model. Every program, warning, dependency list and test result on the page comes from a real run in the site's image on 29 November 2026, with Rust 1.99.1 on Linux (ARM64), tokio 1.54.1 and thiserror 2.0.21, the newest releases on crates.io that day, as pinned in each step's `Cargo.lock`. Two outputs change between runs, and are marked where they appear: the number of `PoisonError` panics after the bad line (thread scheduling), and the process id in the temp folder name. Test timings are replaced by `X.XXs`. The project is the guide `project-assistant-review` in the site's repository. The Clippy lint groups and the tokio documentation quoted were checked against the linked pages in November 2026.
 </Aside>

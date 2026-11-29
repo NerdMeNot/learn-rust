@@ -38,7 +38,15 @@ async fn adds_up_several_files() -> Result<(), Box<dyn Error>> {
     let b = dir.file("b.log", "t WARN slow ms=300\n\nt INFO GET /x\n")?;
 
     let stats = summarize(vec![a, b]).await?;
-    assert_eq!(stats, Stats { error: 1, warn: 1, info: 2, slowest_ms: 900 });
+    assert_eq!(
+        stats,
+        Stats {
+            error: 1,
+            warn: 1,
+            info: 2,
+            slowest_ms: 900
+        }
+    );
     Ok(())
 }
 
@@ -60,7 +68,10 @@ async fn a_bad_line_names_its_file_and_line() -> Result<(), Box<dyn Error>> {
     let dir = TempDir::new("bad-line")?;
     let a = dir.file("a.log", "t INFO GET / ms=5\nt INFO GET / ms=5s\n")?;
 
-    let err = summarize(vec![a.clone()]).await.err().ok_or("expected an error")?;
+    let err = summarize(vec![a.clone()])
+        .await
+        .err()
+        .ok_or("expected an error")?;
     assert_eq!(
         err.to_string(),
         format!("{a}, line 2: duration \"5s\" is not a whole number of milliseconds")

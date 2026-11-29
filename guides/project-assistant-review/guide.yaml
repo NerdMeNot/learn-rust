@@ -6,6 +6,12 @@ sessions:
     dir: step0-draft
     steps:
       - cmd: cargo run -q -- logs/*.log
+  # The draft's own test: the happy path, and it passes.
+  draft-test:
+    dir: step0-draft
+    steps:
+      - cmd: "set -o pipefail; cargo test -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
+        show: "$ cargo test -- --test-threads=1    # timings replaced by X.XXs"
   # A file that is missing: the task panics, the panic is thrown away, the program exits 0.
   draft-missing:
     dir: step0-draft
@@ -17,8 +23,7 @@ sessions:
   draft-bad:
     dir: step0-draft
     steps:
-      - cmd: printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\n' > logs/bad.log
-        show: "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log"
+      - cmd: "printf '%s\\n' '2026-11-03T10:00:07Z INFO GET /about status=200 ms=6' '2026-11-03T10:00:08Z INFO GET /help status=200 ms=4' '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast' > logs/bad.log"
       - cmd: cargo run -q -- logs/*.log; echo "exit code $?"
         varies: true
   # Clippy with its default lints only, on the draft.
@@ -26,6 +31,13 @@ sessions:
     dir: step0-draft
     steps:
       - cmd: "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c"
+  # What features = ["full"] brings in: tokio's own dependency tree, one crate per line.
+  draft-deps:
+    dir: step0-draft
+    steps:
+      - cmd: "cargo tree -e normal --prefix none -p tokio | sed 's/ (.*//' | sort -u | paste -sd' '"
+        show: "$ cargo tree -e normal --prefix none -p tokio | sed 's/ (.*//' | sort -u | paste -sd' '    # one line, duplicates removed"
+      - cmd: "cargo tree -e normal --prefix none -p tokio | sed 's/ (.*//' | sort -u | wc -l"
   # Step 1: the same code with the [lints] table.
   lints:
     dir: step1-lints
@@ -36,6 +48,21 @@ sessions:
     dir: step1-lints
     steps:
       - cmd: "cargo clippy --all-targets 2>&1 | grep -oE 'index.html#[a-z_]+' | sort | uniq -c"
+  # Step 2, first as an assistant-style fix: the warnings pasted back. Its tests pass;
+  # its line numbers start at 0.
+  fix-run:
+    dir: step2-errors
+    overlay:
+      src/lib.rs: snippet-fix/src/lib.rs
+    steps:
+      - cmd: "set -o pipefail; cargo test -- --test-threads=1 2>&1 | grep -E '^(running|test )' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
+        show: "$ cargo test -- --test-threads=1    # timings replaced by X.XXs"
+      - cmd: cargo run -q -- logs/*.log logs/missing.log; echo "exit code $?"
+        show: "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\""
+      - cmd: "printf '%s\\n' '2026-11-03T10:00:07Z INFO GET /about status=200 ms=6' '2026-11-03T10:00:08Z INFO GET /help status=200 ms=4' '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast' > logs/bad.log"
+      - cmd: cargo run -q -- logs/*.log; echo "exit code $?"
+        show: "$ cargo run -q -- logs/*.log; echo \"exit code $?\""
+      - cmd: sed -n 2p logs/bad.log
   # Step 2: an error type.
   errors-run:
     dir: step2-errors
@@ -43,8 +70,7 @@ sessions:
       - cmd: cargo run -q -- logs/*.log
       - cmd: cargo run -q -- logs/*.log logs/missing.log; echo "exit code $?"
         show: "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\""
-      - cmd: printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\n' > logs/bad.log
-        show: "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log"
+      - cmd: "printf '%s\\n' '2026-11-03T10:00:07Z INFO GET /about status=200 ms=6' '2026-11-03T10:00:08Z INFO GET /help status=200 ms=4' '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast' > logs/bad.log"
       - cmd: cargo run -q -- logs/*.log; echo "exit code $?"
   errors-count:
     dir: step2-errors
@@ -75,13 +101,18 @@ sessions:
       - cmd: cargo run -q -- logs/*.log
       - cmd: cargo run -q -- logs/*.log logs/missing.log; echo "exit code $?"
         show: "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\""
-      - cmd: printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\n' > logs/bad.log
-        show: "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log"
+      - cmd: "printf '%s\\n' '2026-11-03T10:00:07Z INFO GET /about status=200 ms=6' '2026-11-03T10:00:08Z INFO GET /help status=200 ms=4' '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast' > logs/bad.log"
       - cmd: cargo run -q -- logs/*.log; echo "exit code $?"
   async-clippy:
     dir: step4-async
     steps:
       - cmd: cargo clippy --all-targets -- -D warnings
+  async-deps:
+    dir: step4-async
+    steps:
+      - cmd: "cargo tree -e normal --prefix none -p tokio | sed 's/ (.*//' | sort -u | paste -sd' '"
+        show: "$ cargo tree -e normal --prefix none -p tokio | sed 's/ (.*//' | sort -u | paste -sd' '"
+      - cmd: "cargo tree -e normal --prefix none -p tokio | sed 's/ (.*//' | sort -u | wc -l"
   # Step 5: the tests. First the two edge cases against step 4's count_line.
   edge-red:
     dir: step4-async
@@ -105,6 +136,14 @@ sessions:
       - cmd: cargo run -q -- logs/*.log
       - cmd: cargo run -q -- logs/*.log logs/missing.log; echo "exit code $?"
         show: "$ cargo run -q -- logs/*.log logs/missing.log; echo \"exit code $?\""
-      - cmd: printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\n' > logs/bad.log
-        show: "$ printf '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast\\n' > logs/bad.log"
+      - cmd: "printf '%s\\n' '2026-11-03T10:00:07Z INFO GET /about status=200 ms=6' '2026-11-03T10:00:08Z INFO GET /help status=200 ms=4' '2026-11-03T10:00:09Z INFO GET / status=200 ms=fast' > logs/bad.log"
       - cmd: cargo run -q -- logs/*.log; echo "exit code $?"
+  # Put the off-by-one back into the finished code: the integration test catches it.
+  offbyone-red:
+    dir: rust
+    steps:
+      - cmd: "sed -i 's/let line = i + 1;/let line = i;/' src/lib.rs"
+      - cmd: "set -o pipefail; cargo test --test summarize 2>&1 | grep -E '^(test |  left| right|test result)' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/'"
+        show: "$ cargo test --test summarize    # the verdicts and the assertion; timings replaced by X.XXs"
+        expect: fail
+        varies: true

@@ -1,49 +1,73 @@
 ---
-title: "Project: porting a program to Rust with an AI assistant"
-description: "Port a small Python program to Rust: a literal port compiles and matches on the sample file, then breaks on real input. Find the habits, fix them, test both."
+title: "Same report, different program: porting to Rust with an AI assistant"
+description: "A Python-to-Rust port that matches the original on the sample file and changes behaviour everywhere else. Find each change with a real run, then pin it."
+sidebar:
+  label: "Porting with an assistant"
 ---
 
 import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 import ForLang from '../../../components/lesson/ForLang.astro'
 
-A 76-line Python script reads a CSV of orders and prints one line per customer. A line-by-line Rust port of it builds after a handful of one-line fixes and prints exactly the same report on the sample file. Then a customer named `Đặng Thu Hà` places an order:
+The Rust port of your 76-line Python script prints the same report as the original, character for character. You've checked it on the sample file twice, and you're about to delete `orders.py`. Then a customer named `Đặng Thu Hà` places an order:
 
 <Session guide="project-port-with-assistant" run="edge-names" />
 
-The port did not only crash. Before the crash it printed `Ólafur Þórs`, three letters short, where Python printed the whole name. It cut the name at 14 bytes, not 14 characters, and in the next name, byte 14 fell inside the `à`. Python's `name[:14]` counts characters. The Rust that looks the same counts bytes.
+Python printed both names. The port printed `Ólafur Þórs`, three letters short, and then crashed. It cut the first name at 14 bytes, not 14 characters, and in the second name byte 14 fell in the middle of the `à`. Python's `name[:14]` counts characters. The Rust that looks the same counts bytes.
 
-This page is about that gap. You ask an assistant to "convert this to Rust", and what comes back is a translation: it compiles, and it carries the old language's habits into a language where they mean something else. The page takes one program through seven steps, each a complete project folder in `guides/project-port-with-assistant/`. Step 0 is the Python original. Step 1 is the literal port. Steps 2 to 6 find the habits and fix one concern at a time, and the last step is a test that runs both programs on the same files. Every program, compiler error, warning and test result below is a real run in the image (Rust 1.99.1 and Python 3.13, Linux ARM64).
+That's one case. This port has six more, and only some of them crash. The others print a different answer with exit code 0: a report that skips every order, a customer who vanishes because a number got too big, a tie that comes out in a different order on every run. You ask an assistant to "convert this to Rust", and what comes back is a translation. It compiles, and it carries the old language's habits into a language where they mean something else.
 
-<Remember>A port's first job is to behave like the original, on the original's inputs, including the bad ones. Keep the original program next to the port, run both on the same files, and compare what they print and how they exit. That comparison is your specification until the port has tests of its own.</Remember>
+This article ports the program again, the way you'd want to the first time. You'll build the safety net before the first line of Rust, watch the literal port fall through it, find every change of behaviour by running the original next to the port, see a confident fix make the output stable and still wrong, and then push the finished port until it breaks one more time. By the end you'll have a port that matches the original on every file you have, and a test that checks it on every `cargo test`.
 
-The checklist for reading the port is [Reviewing Rust an assistant wrote](/assistant/review/), and the lints come from [Guardrails](/assistant/guardrails/). The [checklist page](/assistant/checklist/) has both on one screen.
+<Remember>A port's first job is to behave like the original, on the original's inputs, including the bad ones. Keep the original next to the port, run both on the same files, and compare what they print and how they exit. Until the port has tests of its own, that comparison is your specification.</Remember>
 
-The Rust steps use the `csv` crate, the usual answer to Python's `csv` module ([crates for common jobs](/build/crates-map/)). The first `cargo` command downloads it, so it needs network. Each step's committed `Cargo.lock` pins csv 1.4.0.
+<Aside type="note" title="Where the drafts come from">
+The Python program, the literal port and the assistant's "fix" were written for this site, as AI-style drafts: typical shapes of what a line-by-line translation produces, not the output of any particular assistant. Every compiler error, warning, program output and test result is a real run.
+</Aside>
 
-<Tree guide="project-port-with-assistant" dir="rust" name="orders" title="The finished project (step 6)" notes={{"src/lib.rs":"types, errors, parser, report, unit tests","src/main.rs":"the command line and exit codes","tests/same_as_original.rs":"runs both programs on every file, compares","original/orders.py":"the Python program, kept as the reference","data":"the sample file and one file per awkward case","clippy.toml":"lets tests use unwrap()","Cargo.lock":"created by Cargo, committed"}} />
+## The program you're replacing
 
-## Step 0: the original
-
-The program a reader might have: read the file with `csv.DictReader`, skip cancelled orders, skip rows whose numbers don't parse (with a warning), add up per customer, and print the biggest spenders first.
+Here's the script someone might hand you. It reads a CSV of orders with `csv.DictReader`, skips cancelled orders, skips rows whose numbers don't parse (with a warning), adds up per customer, and prints the biggest spenders first.
 
 <Files guide="project-port-with-assistant" dir="step0-python" files={["orders.py", "data/orders.csv"]} lang="python" run="py-run" />
 
-The sample file has a quoted name with a comma in it (`"Okafor, Chidi"`), a cancelled order, and one name outside ASCII (`Zoë Kim`). The program also handles bad input on purpose. These are its four error paths, run in the image:
+The sample file has a quoted name with a comma in it (`"Okafor, Chidi"`), a cancelled order, and one name outside ASCII (`Zoë Kim`). The script also handles bad input on purpose. Here are its four error paths:
 
 <Session guide="project-port-with-assistant" run="py-errors" />
 
-A row with `three` as its quantity, and a row with only three fields, are each a warning, and the run still exits 0. A missing file and a missing column are errors with exit code 1. An empty file is `no orders`. Each of these is behaviour someone may depend on, a script that checks the exit code for example, so the port has to keep it.
+A row with `three` as its quantity, and a row with only three fields, are each a warning, and the run still exits 0. A missing file and a missing column are errors with exit code 1. An empty file is `no orders`.
 
-The `data/` folder has one more file for each awkward case the port meets below: `spaces.csv` (a space after each comma), `big.csv` (a quantity of three billion), `names.csv` (the two names from the top of the page), `ties.csv` (three customers with the same total), `columns.csv` and `empty.csv`.
+Read that as a contract, because somebody depends on it. A nightly job that checks the exit code. A script that greps for `row(s) skipped`. A person who learned that a warning means "look at line 3". None of this is written down anywhere except in the program's behaviour, so the port has to keep all of it.
 
-## Step 1: the literal port
+## Before the first line of Rust: the net
 
-Asked to "convert this to Rust", a translation keeps the shape of the original: the same four functions, a `HashMap<String, String>` where Python had a row dict, and a `HashMap<String, HashMap<String, f64>>` where it had a dict of dicts. The first draft does not build:
+The temptation is to start porting. Don't, yet. First write down what "the same" means, in a form a machine can check.
+
+That takes two things. The first is a folder of inputs: the sample file, plus one file for each awkward case you can think of. Here that's `bad-rows.csv` (the two bad rows above), `spaces.csv` (a space after each comma, as a hand-edited file might have), `big.csv` (a quantity of three billion), `names.csv` (the two names from the top of the page), `ties.csv` (three customers with the same total), `columns.csv` (the wrong header) and `empty.csv`. And a file that doesn't exist.
+
+The second is a check that runs the original and the port on every one of them, and compares what they print on stdout and how they exit. Here it is as a shell script you'd run while you work:
+
+<Files guide="project-port-with-assistant" dir="step1-port" files={["compare.sh"]} lang="sh" />
+
+And here it is as a Cargo integration test, which runs with every `cargo test`, in CI too. Cargo gives the test the path to the port's binary in `CARGO_BIN_EXE_orders` ([Testing](/build/testing/) covers the `tests/` folder):
+
+<Files guide="project-port-with-assistant" dir="rust" files={["tests/same_as_original.rs"]} />
+
+Neither compares stderr, on purpose. The port may word its warnings and errors better than the original did, and a script reading stdout or `$?` wouldn't see that change. It would see every other difference.
+
+The test needs `python3` on the machine that runs it, and fails with that message if it's missing. That's a real cost in CI. The alternative is to save the original's output for each file once, commit it, and compare against the saved files. Either way, commit the net before the port. It can't pass yet, because there's nothing to run, and that's fine: the first thing it does will be to fail.
+
+The Rust side uses the `csv` crate, the usual answer to Python's `csv` module ([crates for common jobs](/build/crates-map/)). The first `cargo` command downloads it, so it needs network. Each step is a complete project folder in `guides/project-port-with-assistant/`, and each one's committed `Cargo.lock` pins csv 1.4.0.
+
+<Tree guide="project-port-with-assistant" dir="rust" name="orders" title="The finished project" notes={{"src/lib.rs":"types, errors, parser, report, unit tests","src/main.rs":"the command line and exit codes","tests/same_as_original.rs":"runs both programs on every file, compares","original/orders.py":"the Python program, kept as the reference","data":"the sample file and one file per awkward case","clippy.toml":"lets tests use unwrap()","Cargo.lock":"created by Cargo, committed"}} />
+
+## The literal port
+
+Asked to "convert this to Rust", a translation keeps the shape of the original: the same four functions, a `HashMap<String, String>` where Python had a row dict, and a `HashMap<String, HashMap<String, f64>>` where it had a dict of dicts. The first draft doesn't build:
 
 <Session guide="project-port-with-assistant" run="draft-build" />
 
-Six errors, and every one has a quick fix that makes it go away:
+Six errors, and each one has a quick fix that makes it go away:
 
 - **`?` in a function that returns a `Vec`** (three times, [E0277](/errors/e0277/)). Python lets an exception rise from anywhere. Rust's `?` returns the error to the caller, so the function has to say in its type that it can fail. The quick fix is `.unwrap()`: turn the error into a panic, right there.
 - **`i32` added to and multiplied by `f64`** (E0277 again). Python mixes `int` and `float` freely. The quick fix is `quantity as f64`.
@@ -55,29 +79,99 @@ With those applied, one more error appears, because the borrow checker runs only
 
 <Session guide="project-port-with-assistant" run="draft2-build" />
 
-`reader.headers()` returns a reference into the reader ([E0499](/errors/e0499/)), and the loop needs the reader again to read the records. Python has no such rule: `reader.fieldnames` is just there. The quick fix is `.clone()` on the header. Here is every change from the draft to the version that builds:
+`reader.headers()` returns a reference into the reader ([E0499](/errors/e0499/)), and the loop needs the reader again to read the records. Python has no such rule: `reader.fieldnames` is just there. The quick fix is `.clone()` on the header. Here's every change from the draft to the version that builds:
 
 <Session guide="project-port-with-assistant" run="port-diff" />
 
-Six lines: three `.unwrap()`s, three `.clone()`s and two casts. One of the clones, `path.clone()`, was not even needed; `path` is not used again. The whole port, as it now builds:
+Three `.unwrap()`s, three `.clone()`s and two casts. One of the clones, `path.clone()`, wasn't even needed; `path` isn't used again. Each change was the smallest edit that made one error go away, which is what you get when you paste errors back one at a time. The whole port, as it now builds:
 
 <Files guide="project-port-with-assistant" dir="step1-port" files={["src/main.rs", "Cargo.toml"]} />
 
-And on the sample file, it prints the same report as the original, character for character:
+And on the sample file, next to the original:
 
 <Session guide="project-port-with-assistant" run="port-run" />
 
-This is the point where a port looks done. The output matches, so the translation must be right. The next step runs the inputs from step 0.
+Identical. This is the moment a port looks done.
 
-## Step 2: what came across
+## The net catches seven of nine
 
-### What Clippy finds
+Run the net:
 
-Clippy's defaults first, one line per lint with how many times it fired:
+<Session guide="project-port-with-assistant" run="compare-port" />
+
+Seven of nine files behave differently. The sample file and the empty file are the only two that match, which means the one file you checked by hand is one of the two least informative files you have.
+
+Now the same net as a test, against this port:
+
+<Session guide="project-port-with-assistant" run="red" />
+
+Look closely: this run says six of nine, not seven. `ties.csv` isn't on the list. On this run the ties came out in file order by chance, and the next run may say seven. Keep that in mind. When a check passes by luck on some runs, it's telling you something, and the section on ties explains what.
+
+Seven differences are too many to fix at once without losing track. So take them one file at a time, original first, port second.
+
+### A short row is a crash
+
+<Session guide="project-port-with-assistant" run="edge-bad" />
+
+The `three` row was handled: the port turned that `try`/`except` into a `match`, and it works. The short row is what kills it. `csv.DictReader` fills missing fields with `None` (the [csv docs](https://docs.python.org/3.13/library/csv.html#csv.DictReader): "the missing values are filled-in with the value of *restval* (which defaults to `None`)"), and `int(None)` raises the `TypeError` the original catches. The `csv` crate refuses a row with a different number of fields unless the reader is `flexible`: "When disabled (which is the default), parsing CSV data will return an error" ([`ReaderBuilder::flexible`](https://docs.rs/csv/1.4.0/csv/struct.ReaderBuilder.html#method.flexible)). The error went to an `.unwrap()` that was added to fix a compile error. The quick fix from the first build has come back as a crash.
+
+### A space after a comma, and no orders at all
+
+<Session guide="project-port-with-assistant" run="edge-spaces" />
+
+The port skipped every row, printed `no orders`, and exited with 0. Python's `int()` is lenient on purpose: its [docs](https://docs.python.org/3.13/library/functions.html#int) say the string may "be surrounded by whitespace, and have single underscores interspersed between digits", as the last command shows. Rust's `parse()` takes the digits and nothing else, so `" 3"` is an error. Nothing crashed, and every number is wrong. If this report fed a dashboard, the dashboard would show a day with no sales.
+
+### Three billion paper clips
+
+<Session guide="project-port-with-assistant" run="edge-big" />
+
+Python's `int` has no fixed size: "Integers have unlimited precision" ([numeric types](https://docs.python.org/3.13/library/stdtypes.html#numeric-types-int-float-complex)). The port wrote `i32`, whose largest value is 2,147,483,647. So `parse` refuses the number, the row counts as bad and is skipped, and Ana Souza disappears from the report. Again no crash, and a different answer. Remember this one, because it comes back.
+
+### Fourteen bytes is not fourteen characters
+
+That's the run from the top of the page. Line 102 of the port is `&name[..NAME_WIDTH]`, which slices a `str` by byte position. `Ólafur Þórsson` has three letters that take two bytes each in UTF-8, so the first 14 bytes end three letters early. In `Đặng Thu Hà`, byte 14 is inside the `à`, and slicing there panics, because Rust won't make a `&str` that isn't valid UTF-8. The [Strings lesson](/learn/strings/#characters-bytes-and-what-a-person-sees) shows the three ways to count a string's length, and which one each language uses.
+
+### Twenty runs, six orders
+
+Three customers with the same total. The original keeps them in the order they first appear in the file. The port was run 20 times, and the command keeps only the order of the three names from each run:
+
+<Session guide="project-port-with-assistant" run="edge-ties" />
+
+Python's dict keeps insertion order ("Dictionaries preserve insertion order", [since 3.7](https://docs.python.org/3.13/library/stdtypes.html#mapping-types-dict)), and `sorted()` "is guaranteed to be stable", so ties stay in file order. A Rust `HashMap` visits its entries "in arbitrary order" and is "randomly seeded" ([`HashMap`](https://doc.rust-lang.org/1.99.1/std/collections/struct.HashMap.html)), so each run can print the ties differently. That's why the test said six on one run and the script said seven on another: on some runs the random order happens to match the file's. The [Maps lesson](/learn/maps/#the-order-is-not-yours-to-rely-on) shows the same thing in every language on this site.
+
+### Exit code 101
+
+The two errors, and the empty file:
+
+<Session guide="project-port-with-assistant" run="edge-errors" />
+
+Where the original printed one line and exited with 1, the port panics and exits with 101. Suppose a script treats 1 as "bad input, tell whoever sent it" and anything else as "the tool itself broke". It now raises the wrong alarm. The empty file is the one case that matches.
+
+## The confident fix
+
+The tie order is the strangest of the seven, so it's the one you'd paste into a chat first: "the order of customers with the same total changes between runs; fix it." The answer to that question is usually some version of this: `HashMap` iteration order is random, so use a `BTreeMap`, which iterates in key order, and the output will be deterministic. It's a three-line change:
+
+<Session guide="project-port-with-assistant" run="btree-diff" />
+
+Run it the same 20 times:
+
+<Session guide="project-port-with-assistant" run="btree-ties" />
+
+One order, all 20 times. If your question was "does it change between runs?", the answer is now no, and the fix looks done. Then look at the next two commands. The original prints `Ben Okafor`, `Ana Souza`, `Zoë Kim`, the order they appear in the file. The fixed port prints them alphabetically. And the net still says `different  data/ties.csv`, on every run now instead of most runs.
+
+The fix wasn't wrong about `BTreeMap`. Everything it said is true. It answered the question you asked, "make the order stable", and that was the wrong question. The original's behaviour isn't "some fixed order". It's "biggest total first, and ties in file order". In one way a deterministic wrong answer is worse than a random one: it no longer fails by luck, so it's easier to believe.
+
+This is the job the net does that no amount of prompting can. The comparison doesn't care how confident the explanation was. It ran both programs, and they printed different things. Throw the fix away. The real one, a `Vec` in first-seen order and a stable sort, is two sections down.
+
+<Remember>"Deterministic" and "the same as the original" are different properties. A fix can make output stable, tidy and well explained, and still change what the program does. Only a run next to the original tells you which kind of fix you got.</Remember>
+
+## What Clippy would have told you
+
+You might wonder how much of this a linter would have caught. Clippy's defaults first, one line per lint with how many times it fired:
 
 <Session guide="project-port-with-assistant" run="port-clippy" />
 
-Three style notes: `len() > 0` instead of `!is_empty()`, and a needless `&`. Nothing about panics. The `[lints]` table from [Guardrails](/assistant/guardrails/#lint-levels-in-cargotoml) changes that. For a port, three more lints from Clippy's `restriction` group earn a place: `panic`, for the `panic!` that stands in for `raise`, `indexing_slicing`, for `x[i]` and `map["key"]`, and `string_slice`, for `&s[a..b]` on a string:
+Three style notes: `len() > 0` instead of `!is_empty()`, and a needless `&`. Nothing about panics. The `[lints]` table from [Guardrails](/assistant/guardrails/#lint-levels-in-cargotoml) changes that. For a port, three more lints from Clippy's `restriction` group earn a place: `panic`, for the `panic!` that stands in for `raise`; `indexing_slicing`, for `x[i]` and `map["key"]`; and `string_slice`, for `&s[a..b]` on a string:
 
 <Files guide="project-port-with-assistant" dir="step2-lints" files={["Cargo.toml"]} />
 
@@ -87,63 +181,25 @@ Twenty findings. Eight `unwrap_used`, seven `indexing_slicing` (the `row["quanti
 
 <Session guide="project-port-with-assistant" run="lints-slice" />
 
-Line 102 is the name truncation from the top of the page. The lint does not know the data has names outside ASCII; it knows that slicing a `str` by position can land inside a character. That is enough to send a reader to the right line.
+Line 102 is the name truncation. The lint doesn't know the data has names outside ASCII. It knows that slicing a `str` by position can land inside a character, and that's enough to send you to the right line.
 
-### What the runs find
+So Clippy, with the table, found every crash: the short row, the missing file, the missing column, the byte slice. It found none of the three wrong answers that didn't crash: the spaces, the big quantity and the ties. Those came only from running the original next to the port. Lints find code that can panic. A port's worst bugs are the ones that don't.
 
-Lints match shapes of code. Running the port on the inputs from step 0, next to the original, finds what they don't. A row the original skipped:
+## Types for the data
 
-<Session guide="project-port-with-assistant" run="edge-bad" />
+Now the fixes, one concern per step, with the net run after each.
 
-The `three` row was handled: the port turned that `try`/`except` into a `match`, and it works. The short row is what kills it. `csv.DictReader` fills missing fields with `None` (the [csv docs](https://docs.python.org/3.13/library/csv.html#csv.DictReader): "the missing values are filled-in with the value of *restval* (which defaults to `None`)"), and `int(None)` raises the `TypeError` the original catches. The `csv` crate refuses a row with a different number of fields unless the reader is `flexible`: "When disabled (which is the default), parsing CSV data will return an error" ([`ReaderBuilder::flexible`](https://docs.rs/csv/1.4.0/csv/struct.ReaderBuilder.html#method.flexible)). The error went to the `.unwrap()` that fixed a compile error in step 1.
-
-A space after each comma:
-
-<Session guide="project-port-with-assistant" run="edge-spaces" />
-
-The port skipped every row and printed `no orders`. Python's `int()` is lenient on purpose: its [docs](https://docs.python.org/3.13/library/functions.html#int) say the string may "be surrounded by whitespace, and have single underscores interspersed between digits", as the last command shows. Rust's `parse()` takes the digits and nothing else, so `" 3"` is an error. Nothing crashed, and the numbers are wrong.
-
-A quantity of three billion:
-
-<Session guide="project-port-with-assistant" run="edge-big" />
-
-Python's `int` has no fixed size. The port wrote `i32`, whose largest value is 2,147,483,647, so the row is "bad" and skipped. Again no crash, and a different answer.
-
-Three customers with the same total. The original keeps them in the order they first appear in the file. The port was run 20 times, keeping the order of the three names each time:
-
-<Session guide="project-port-with-assistant" run="edge-ties" />
-
-Python's dict keeps insertion order ("Dictionaries preserve insertion order", [since 3.7](https://docs.python.org/3.13/library/stdtypes.html#mapping-types-dict)), and `sorted()` "is guaranteed to be stable", so ties stay in file order. A Rust `HashMap` visits its entries "in arbitrary order" and is "randomly seeded" ([`HashMap`](https://doc.rust-lang.org/1.99.1/std/collections/struct.HashMap.html)), so each run can print the ties differently. The [Maps lesson](/learn/maps/#the-order-is-not-yours-to-rely-on) shows the same thing in every language on this site.
-
-The two errors, and the empty file:
-
-<Session guide="project-port-with-assistant" run="edge-errors" />
-
-Where the original printed one line and exited with 1, the port panics and exits with 101. The empty file is the one case that matches.
-
-### A script that compares
-
-Checking runs by eye does not scale. `compare.sh` runs both programs on every file and compares what they print on stdout and their exit codes. It does not compare stderr: the port may word its warnings and errors better than the original did, and that is not a change anyone's script would see.
-
-<Files guide="project-port-with-assistant" dir="step1-port" files={["compare.sh"]} lang="sh" />
-
-<Session guide="project-port-with-assistant" run="compare-port" />
-
-Two files of nine behave the same. The rest is the work for steps 3 to 5.
-
-## Step 3: types for the data
-
-The port's data is strings in maps: a row is `HashMap<String, String>`, a customer is `HashMap<String, f64>` with keys `"orders"`, `"items"` and `"total"`, and an order count is a float. That is how Python's dicts read when translated word for word. In Rust the shape belongs in types:
+The port's data is strings in maps: a row is a `HashMap<String, String>`, a customer is a `HashMap<String, f64>` with keys `"orders"`, `"items"` and `"total"`, and an order count is a float. That's how Python's dicts read when translated word for word. In Rust the shape belongs in types:
 
 <Files guide="project-port-with-assistant" dir="step3-types" files={["src/main.rs"]} />
 
 - **`Columns`** holds the position of each column, found once from the header. A missing column is found there, once, and each row is read by position instead of by a string key that may not exist. `status` is an `Option<usize>`, because the original works without that column.
-- **`Order`** has a `quantity: i64`. Python's `int` has no limit, so no Rust integer matches it exactly; `i64` takes every quantity a person would type. `unit_price` stays `f64`, because the original adds floats and the port must print the same cents. Money as floats is a habit of its own; the [money project](/projects/money/) shows the alternative, and changing it here would change the output on purpose, which is a separate decision from porting.
-- **`Row`** is an enum: an order, a cancelled row, or a bad one. The original tests the status before it parses the numbers, so a cancelled row with a bad quantity is not counted as skipped; `parse_row` keeps that order.
+- **`Order`** has a `quantity: i64`. Python's `int` has no limit, so no Rust integer matches it exactly; `i64` takes every quantity a person would type. `unit_price` stays `f64`, because the original adds floats and the port must print the same cents. Money as floats is a habit of its own, and the [money project](/projects/money/) shows the alternative. Changing it here would change the output on purpose, and that's a separate decision from porting.
+- **`Row`** is an enum: an order, a cancelled row, or a bad one. The original tests the status before it parses the numbers, so a cancelled row with a bad quantity isn't counted as skipped; `parse_row` keeps that order.
 - **`trim()` before `parse()`**, because `int(" 3")` is 3 in the original.
-- **`Vec<Customer>` in first-seen order**, with a `HashMap` only to find a customer's index. The sort is `sort_by`, which the [std docs](https://doc.rust-lang.org/1.99.1/std/primitive.slice.html#method.sort_by) call stable ("does not reorder equal elements"), so ties keep file order as in Python. `total_cmp` compares floats without the `partial_cmp(...).unwrap()` of step 1.
+- **`Vec<Customer>` in first-seen order**, with a `HashMap` only to find a customer's index. This is the real fix for the ties. The sort is `sort_by`, which the [std docs](https://doc.rust-lang.org/1.99.1/std/primitive.slice.html#method.sort_by) call stable ("does not reorder equal elements"), so ties keep file order, as in Python. `total_cmp` compares floats without the `partial_cmp(...).unwrap()` of the literal port.
 
-The panics are still there. That is the next step.
+The panics are still there. That's the next step.
 
 <Session guide="project-port-with-assistant" run="types-compare" />
 
@@ -151,53 +207,67 @@ The panics are still there. That is the next step.
 
 <Session guide="project-port-with-assistant" run="types-count" />
 
-## Step 4: errors as values
+## Errors as values
 
-The original has two kinds of failure, and its `try` blocks say which is which. A bad row is a warning and the program goes on; a file that can't be read ends the program with exit code 1. In the port both kinds are panics. This step gives each kind a type, and moves the code into `src/lib.rs` so `main` alone decides what the user sees (the split from [Project structure](/further/project-structure/#a-library-and-programs-in-one-package)):
+The original has two kinds of failure, and its `try` blocks say which is which. A bad row is a warning, and the program goes on. A file that can't be read ends the program with exit code 1. In the port both kinds are panics. This step gives each kind a type, and moves the code into `src/lib.rs` so `main` alone decides what the user sees (the split from [Project structure](/further/project-structure/#a-library-and-programs-in-one-package)):
 
 <Files guide="project-port-with-assistant" dir="step4-errors" files={["src/lib.rs", "src/main.rs"]} />
 
 - **`OrdersError`** has one variant per way the file can fail, each with the path and, where there is one, the cause as its `source()`. The original's `except OSError` and `except ValueError` become `Open`, `Csv` and `MissingColumns`. [Errors](/learn/errors/) builds a type like this by hand, as here; [Errors in real apps](/build/app-errors/) shows `thiserror`, which writes the `Display` and `Error` impls for you.
-- **`BadRow`** says why a row was skipped. The original's warning says only `skipped`; the port can say more, on stderr, without changing what a script sees.
+- **`BadRow`** says why a row was skipped. The original's warning says only `skipped`. The port can say more, on stderr, without changing what a script sees.
 - **The reader is `flexible(true)`**, and fields are read with `record.get(i)`, which returns an `Option`. A short row gives `None`, as `DictReader` does, and becomes `BadRow::Missing`. `let ... else` handles each `None` and each parse error where it happens, with no `.unwrap()`.
-- **`main` returns an `ExitCode`**: 0, 1 for an error, 2 for a usage mistake, the same codes as the original's `sys.exit(main(...))`.
+- **`main` returns an `ExitCode`**: 0, 1 for an error and 2 for a usage mistake, the same codes as the original's `sys.exit(main(...))`.
 
 <Session guide="project-port-with-assistant" run="errors-run" />
 
 <Session guide="project-port-with-assistant" run="errors-compare" />
 
-Eight of nine. The last file is the name truncation, and so is one of the two lints left; the other is `args[1]` in `main`.
+Eight of nine. The last file is the name truncation. So is one of the two lints left; the other is `args[1]` in `main`.
 
-## Step 5: ownership, iterators and strings
+## Ownership, iterators and fourteen characters
 
-The step 1 port cloned whatever the compiler complained about. This step asks, for each value, who needs to own it and for how long ([Working with the Borrow Checker](/learn/borrow-checker/) has more fixes of this kind):
+The literal port cloned whatever the compiler complained about. This step asks, for each value, who needs to own it and for how long ([Working with the Borrow Checker](/learn/borrow-checker/) has more fixes of this kind):
 
 <Files guide="project-port-with-assistant" dir="step5-ownership" files={["src/lib.rs", "src/main.rs"]} />
 
-- **The name is cut by characters.** `{:<NAME_WIDTH$.NAME_WIDTH$}` pads to 14 and also cuts to 14. For a string, the [`std::fmt` docs](https://doc.rust-lang.org/1.99.1/std/fmt/index.html#precision) say a precision is a "maximum width": the text "is truncated down to this many characters". That is what Python's `name[:14]` does: both count Unicode code points. Neither counts what a reader sees as one letter when an accent is a separate code point; the [Strings lesson](/learn/strings/#characters-bytes-and-what-a-person-sees) shows the difference.
-- **`read_rows(path: &str)`** borrows the path. It is copied into an error only when there is one. `main` no longer clones `args[1]`: it takes the arguments by value from `env::args()`, which also removes the indexing.
+- **The name is cut by characters.** `{:<NAME_WIDTH$.NAME_WIDTH$}` pads to 14 and also cuts to 14. For a string, the [`std::fmt` docs](https://doc.rust-lang.org/1.99.1/std/fmt/index.html#precision) say a precision is a "maximum width": the text "is truncated down to this many characters". That's what Python's `name[:14]` does, because both count Unicode code points. Neither counts what a reader sees as one letter when an accent is a separate code point; the [Strings lesson](/learn/strings/#characters-bytes-and-what-a-person-sees) shows the difference.
+- **`read_rows(path: &str)`** borrows the path. It's copied into an error only when there is one. `main` no longer clones `args[1]`: it takes the arguments by value from `env::args()`, which also removes the indexing.
 - **The header is borrowed, not cloned.** `Columns` holds positions, not names, so the borrow of the reader ends as soon as the columns are found, and the loop can use the reader again.
 - **The rows are an iterator collected into a `Result`.** `records().map(...).collect()` stops at the first error and returns it, the job the `for` loop and `?` did in step 4 ([Iterators](/learn/iterators/)).
 - **Each row's `String` moves into the map.** With the [`entry` API](/learn/maps/#the-entry-api-look-up-once-then-decide), a customer's name is copied once, when the customer is new, not once per row.
-- **`report` borrows the customers and returns the text.** It sorts a `Vec<&Customer>`, references, where step 1 cloned the whole map. Returning a `String` instead of printing also makes the report testable. The grand total is summed in the order customers first appeared, as the original sums its dict: adding floats in another order can change the last digit.
+- **`report` borrows the customers and returns the text.** It sorts a `Vec<&Customer>`, references, where the literal port cloned the whole map. Returning a `String` instead of printing also makes the report testable. The grand total is summed in the order customers first appeared, as the original sums its dict, because adding floats in another order can change the last digit.
 
 <Session guide="project-port-with-assistant" run="ownership-compare" />
 
 All nine match, and Clippy with the lint table and `-D warnings` prints nothing.
 
-## Step 6: tests that pin the behaviour
+## Nine of nine. Push it.
 
-`compare.sh` is a check you remember to run. A test is one that runs with every `cargo test`, in CI too. The script becomes an integration test: it runs `python3 original/orders.py` and the port's binary (Cargo gives its path in `CARGO_BIN_EXE_orders`, see [Testing](/build/testing/)) on every file in `data/`, and lists every file where they differ:
+This is the second time the port looks done, and the evidence is much better than one matching file. So push it the way the original's users might. Step 3 fixed three billion paper clips by moving to `i64`. What about two orders that each fit in an `i64`, but whose sum doesn't?
 
-<Files guide="project-port-with-assistant" dir="rust" files={["tests/same_as_original.rs", "clippy.toml"]} />
+<Session guide="project-port-with-assistant" run="sum-overflow" />
 
-The test needs `python3` on the machine that runs it, and fails with that message if it is missing. That is a real cost in CI; the alternative is to save the original's output for each file once, commit it, and compare against the saved files. A test that has never failed has not shown that it can catch anything, so here it is first against the step 1 port:
+Python adds them and prints 10,000,000,000,000,000,000 items. The port, built the way `cargo run` builds it, panics with `attempt to add with overflow`, on the line `c.items += order.quantity`. Built with `--release`, the way you'd ship it, it doesn't panic. It prints **-8446744073709551616** items, and exits with 0.
 
-<Session guide="project-port-with-assistant" run="red" />
+Same code, two behaviours, and both are by design. The [Rust Reference](https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html#integer-overflow) says: "When the programmer has enabled `debug_assert!` assertions (for example, by enabling a non-optimized build), implementations must insert dynamic checks that `panic` on overflow. Other kinds of builds may result in `panics` or silently wrapped values on overflow, at the implementation's discretion." Cargo makes the choice for you: in its [profile settings](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks), `overflow-checks` is `true` for `dev` and `false` for `release`. A wrapped value follows "two's complement overflow conventions", which is how the sum of two positive numbers comes out negative.
 
-Seven of nine, the same list `compare.sh` gave in step 2. The unit tests in `src/lib.rs` pin the details the comparison covers only by example: spaces around numbers, a short row, a cancelled row with a bad quantity, names cut by characters, ties in file order. One of them pins a difference kept on purpose: Python reads `1_000` as 1000, the port treats it as a bad row. Writing a difference down as a test turns "we noticed" into "we decided".
+The `i64` fix looked done because it fixed the case it was written for: one big quantity, parsed. The sum was never in `data/`, so nothing tested it. And Python never made anyone think about it, which is exactly why the original's author didn't write a file for it.
 
-All eight tests, with `--test-threads=1` so the lines print in a fixed order:
+The fix is a type the sum can't outgrow. An `i128` holds the sum of about 2^64 quantities of `i64::MAX` each, so no file anyone will feed this program can overflow it, and `i128::from` widens each `i64` without a cast:
+
+<Session guide="project-port-with-assistant" run="sum-fixed" />
+
+The same number as Python. Then the step that matters more than the fix: `sum.csv` goes into `data/`, so the comparison test runs it on every `cargo test` from now on, and a unit test pins the sum at twice `i64::MAX`. Every bug you find becomes a file the net catches next time. (`checked_add`, which returns `None` on overflow, is the other honest option, if you'd rather make such a row an error than match Python.)
+
+## Pin it
+
+`compare.sh` is a check you have to remember to run. The integration test from the start runs with every `cargo test`, and it's been there the whole time; you saw it fail on the literal port. Next to it, unit tests in `src/lib.rs` pin the details the comparison covers only by example: spaces around numbers, a short row, a cancelled row with a bad quantity, names cut by characters, ties in file order, and items past `i64::MAX`.
+
+One of them pins a difference kept on purpose: Python reads `1_000` as 1000, and the port treats it as a bad row. Writing a difference down as a test turns "we noticed" into "we decided". In tests a panic is how a test fails, so `clippy.toml` lets them use `unwrap()`:
+
+<Files guide="project-port-with-assistant" dir="rust" files={["clippy.toml"]} />
+
+All nine tests, with `--test-threads=1` so the lines print in a fixed order:
 
 <Session guide="project-port-with-assistant" run="test" />
 
@@ -212,18 +282,17 @@ What each habit from the original became in the literal port, and in the finishe
 | In the Python original | In the literal port | In the finished port | Taught in |
 |---|---|---|---|
 | a row is a dict | `HashMap<String, String>`, `row["quantity"]` | `Columns` positions and an `Order` struct | [Structs](/learn/structs/) |
-| totals are a dict of dicts | `HashMap<String, HashMap<String, f64>>`, counts as `f64` | a `Customer` struct with `u32`, `i64`, `f64` | [Structs](/learn/structs/), [Types](/learn/types/) |
+| totals are a dict of dicts | `HashMap<String, HashMap<String, f64>>`, counts as `f64` | a `Customer` struct with `u32`, `i128`, `f64` | [Structs](/learn/structs/), [Types](/learn/types/) |
 | `try`/`except` per row | a `match` for the numbers, `.unwrap()` for the CSV reader | `enum Row { Order, Cancelled, Bad(BadRow) }` | [Enums](/learn/enums/) |
 | `raise`, caught in `main` | `panic!`, `.unwrap()`, exit code 101 | `Result<_, OrdersError>`, `ExitCode` 1 and 2 | [Errors](/learn/errors/) |
 | `None` for a missing field | `.unwrap()` on an `Option`, a reader that rejects the row | `record.get(i)` and `let ... else` | [Option](/learn/option/) |
 | `int()` accepts `" 3"` and any size | `parse::<i32>()`: rejects both | `trim().parse::<i64>()` | [Types](/learn/types/), [Strings](/learn/strings/) |
-| a dict keeps insertion order | `HashMap` order, different each run | a `Vec` in first-seen order, a stable sort | [Maps](/learn/maps/#the-order-is-not-yours-to-rely-on) |
+| adding `int`s never overflows | item counts summed as `f64` | an `i128` sum (an `i64` sum panicked in debug and wrapped in release) | [Types](/learn/types/) |
+| a dict keeps insertion order | `HashMap` order, different each run (the `BTreeMap` fix: alphabetical) | a `Vec` in first-seen order, a stable sort | [Maps](/learn/maps/#the-order-is-not-yours-to-rely-on) |
 | `name[:14]` counts characters | `&name[..14]` counts bytes, and can panic | the `{:.14}` precision | [Strings](/learn/strings/#characters-bytes-and-what-a-person-sees), [Formatting](/learn/formatting/) |
 | values are shared freely | `.clone()` wherever the compiler objected | borrows, `entry`, a `Vec<&Customer>` to sort | [Borrowing](/learn/borrowing/), [Maps](/learn/maps/#the-entry-api-look-up-once-then-decide) |
 | loops that append | the same loops | an iterator collected into a `Result` | [Iterators](/learn/iterators/) |
 | the program is its own spec | no tests | the original as a test oracle, plus unit tests | [Testing](/build/testing/) |
-
-Clippy with the lint table found the panics, by name, and the byte slice. It found none of the three wrong answers that did not crash: the spaces, the big quantity and the ties. Those came from running the original next to the port.
 
 ## If your program is not in Python
 
@@ -242,33 +311,33 @@ The three disagree on spaces: Java's `Integer.parseInt(" 3")` and Kotlin's `" 3"
 </ForLang>
 
 <ForLang only="c cpp">
-A port from C or C++ carries the opposite habit: indexes and lengths in bytes are normal there, and a port that keeps them gets the byte-boundary panic this page's step 1 port got. Both languages are lenient on the spaces: `strtol(" 3", ...)` and `std::stoi(" 3")` return 3, so the Rust port needs the `trim()`. For order, [cppreference](https://en.cppreference.com/w/cpp/container/unordered_map) says of `std::unordered_map`: "the elements are not sorted in any particular order", which is where a Rust `HashMap` stands too.
+A port from C or C++ carries the opposite habit: indexes and lengths in bytes are normal there, and a port that keeps them gets the byte-boundary panic this page's literal port got. Both languages are lenient on the spaces: `strtol(" 3", ...)` and `std::stoi(" 3")` return 3, so the Rust port needs the `trim()`. For order, [cppreference](https://en.cppreference.com/w/cpp/container/unordered_map) says of `std::unordered_map`: "the elements are not sorted in any particular order", which is where a Rust `HashMap` stands too.
 </ForLang>
 
 <Session guide="project-port-with-assistant" run="langs" title="the same questions in seven languages" />
 
-## What would still be checked by hand
+## What you built
 
-- **Differences that remain.** `1_000` is a bad row in the port and 1000 in the original; a quantity above `i64::MAX` is a bad row in the port. Both are tested, so they are decisions, not accidents. Whether anyone's file has them is a question about the data.
+You have a Rust port that prints what the Python original prints, and exits how it exits, on every file you have: the sample, two bad rows, spaces, a big quantity, a sum past `i64::MAX`, names outside ASCII, ties, a wrong header, an empty file and a missing one. A test runs both programs on all of them with every `cargo test`, and you saw it fail on the literal port first. Along the way you found eight changes of behaviour that the sample file hid, four of them silent, and you threw away a fix that made the output stable and left it wrong.
+
+The three things to remember:
+
+1. **Write the net before the port.** A folder of awkward inputs and a check that runs the original next to the port is the specification. The sample file you check by hand is one of the least informative files you have.
+2. **The dangerous changes don't crash.** Clippy with a strict lint table found every panic in the literal port and none of the wrong answers: lenient parsing, integer sizes, map order. Only runs next to the original find those.
+3. **Judge a fix by the net, not by the explanation.** `BTreeMap` was a true, confident answer to the question asked, and still not the original's behaviour. When a fix looks done, push it one step further, as the overflow showed.
+
+What to read next on this site: [Reviewing an AI-style first draft](/projects/assistant-review/) takes the same habits through an async program, with tests written to fail first. [Reviewing Rust an assistant wrote](/assistant/review/) has each habit with a run of its own, and [Guardrails](/assistant/guardrails/) and the [one-page checklist](/assistant/checklist/) set up the lints and the review once. If you're coming from Python, [Rust for Python developers](/for/python/) covers the language side.
+
+What this doesn't handle yet:
+
+- **Differences that remain.** `1_000` is a bad row in the port and 1000 in the original, and a single quantity above `i64::MAX` is a bad row in the port. Both are tested, so they're decisions, not accidents. Whether anyone's file has them is a question about the data.
 - **stderr.** The port's warnings and errors are worded differently, and more helpfully. A script that parsed the original's stderr would notice.
 - **Inputs nobody tried.** The comparison is only as good as `data/`. A file saved from a spreadsheet with a byte-order mark, or in an encoding other than UTF-8, is worth adding before the original is retired.
-- **Money in floats.** Kept here so the cents match. Moving to integer cents is the next change, and it should be its own change, with its own tests.
+- **A test that needs Python.** Save the original's output for each file once, commit it, and have the test compare against the saved files, so CI needs no `python3`. Generate the files with the original, while you still have it.
+- **Money in floats.** Kept here so the cents match. Moving to integer cents, as in the [money project](/projects/money/), is the next change. Make it a change of its own, with its own tests, because it changes the output on purpose.
 
-## What to try next
-
-1. **Save the original's output.** Make the comparison test read expected output from files instead of running Python, so CI needs no Python. Generate the files once with the original.
-2. **A byte-order mark.** Add a file that starts with one, run both programs, and decide what the port should do.
-3. **Integer cents.** Parse `unit_price` into cents, as in the [money project](/projects/money/), and see which tests change.
-4. **Port a program of your own.** Copy the layout: the original in `original/`, inputs in `data/`, and the comparison test, before the first line of Rust.
-
-## Read more
-
-- On this site: [Reviewing Rust an assistant wrote](/assistant/review/), [Guardrails](/assistant/guardrails/), the [one-page checklist](/assistant/checklist/), the [review project](/projects/assistant-review/), and [Rust for Python developers](/for/python/).
-- The [csv crate](https://docs.rs/csv/1.4.0/csv/) and Python's [csv module](https://docs.python.org/3.13/library/csv.html).
-- [`int()`](https://docs.python.org/3.13/library/functions.html#int) in the Python docs, and [width and precision](https://doc.rust-lang.org/1.99.1/std/fmt/index.html#precision) in `std::fmt`.
-
-<Aside type="note" title="How this page was made">
-The Python program and every Rust step, including the step 1 port, were written for this site to show the habits a line-by-line translation tends to carry. The literal port is a typical shape, not the output of any particular assistant. Every compiler error, warning, program output and test result on the page comes from running those files in the site's image. The quotations from the Python, Rust, csv, Go, Java, .NET and cppreference documentation were checked against the linked pages in November 2026.
+<Aside type="note" title="How this article was checked">
+The Python program and every Rust step, including the literal port and the `BTreeMap` fix, were written for this site to show the habits a line-by-line translation tends to carry. They're typical shapes, not the output of any particular assistant. Every compiler error, warning, program output and test result on the page comes from running those files in the site's image on 29 November 2026, with Rust 1.99.1 and Python 3.13 on Linux (ARM64) and csv 1.4.0, the newest release on crates.io that day, pinned in each step's `Cargo.lock`. Three outputs change from run to run, because a `HashMap` is randomly seeded, and are marked where they appear: the 20-run tie count, the script's list for the literal port, and the test's list for it (six or seven files, depending on the ties). Test timings are replaced by `X.XXs`. The guide's step folders carry `compare.sh` from the literal port onwards. The Rust comparison test lives in the finished project, and is run against the literal port by copying it in. The quotations from the Python, Rust Reference, Cargo, std, csv, Go, Java, .NET and cppreference documentation were checked against the linked pages in November 2026.
 </Aside>
 
 <p class="lr-fine">The project is the guide <code>project-port-with-assistant</code>: csv 1.4.0, as pinned in each step's <code>Cargo.lock</code>, and Python 3.13 in the image.</p>

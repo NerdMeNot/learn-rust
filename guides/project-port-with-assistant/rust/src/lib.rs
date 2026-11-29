@@ -90,7 +90,8 @@ pub enum Row {
 pub struct Customer {
     pub name: String,
     pub orders: u32,
-    pub items: i64,
+    /// i128, not i64: a sum of i64 quantities would need about 2^64 rows to overflow it.
+    pub items: i128,
     pub total: f64,
 }
 
@@ -208,7 +209,7 @@ pub fn summarise(rows: Vec<(u64, Row)>) -> (Vec<Customer>, u32) {
         };
         if let Some(c) = customers.get_mut(i) {
             c.orders += 1;
-            c.items += order.quantity;
+            c.items += i128::from(order.quantity);
             c.total += order.quantity as f64 * order.unit_price;
         }
     }
@@ -322,6 +323,20 @@ mod tests {
             row(&["Ana", "pen", "1_000", "1.20", "paid"]),
             Row::Bad(BadRow::Quantity("1_000".to_owned()))
         );
+    }
+
+    #[test]
+    fn items_add_up_past_i64_max_like_python_ints() {
+        let order = |quantity| {
+            Row::Order(Order {
+                customer: "Ana".to_owned(),
+                quantity,
+                unit_price: 0.01,
+            })
+        };
+        let (customers, skipped) = summarise(vec![(2, order(i64::MAX)), (3, order(i64::MAX))]);
+        assert_eq!(skipped, 0);
+        assert_eq!(customers[0].items, 2 * i128::from(i64::MAX));
     }
 
     #[test]
