@@ -2,19 +2,9 @@
 
 ## From error to fix
 
-This page is for the moment after the borrow checker said no: what do I change? It does not re-teach the rules ([Ownership](/learn/ownership/), [Borrowing](/learn/borrowing/), [Mutable borrows](/learn/mutable-borrows/)).
+The borrow checker said no. Now what do you change? That's this page. It doesn't re-teach the rules ([Ownership](/learn/ownership/), [Borrowing](/learn/borrowing/), [Mutable borrows](/learn/mutable-borrows/)); find your error code in the table and jump.
 
 A borrow error points at up to three places: the first move or borrow, the use that clashes, and a *later use* of the first that keeps it alive ([Mutable borrows](/learn/mutable-borrows/#the-rule-one-writer-or-any-number-of-readers) shows all three). A fix moves one: end the first borrow earlier, avoid the clash, or stop needing the first. [Reading compiler errors](/errors/) explains the layout.
-
-The `help:` lines are hints, not a diagnosis: a suggested `clone` can compile and do the wrong thing ([moving out](#moving-out-of-a-borrow-e0507)), and a suggested type can only move the error (the Java, Kotlin and C# box [below](#the-habit-you-bring-the-error-you-meet)).
-
-**A small fix, or a design problem?** Most errors take one local change, listed below. These signs mean the design is the cause; read [the redesign section](#when-the-error-does-not-go-away-redesign):
-
-- the third `clone` or `Rc` in one struct, added to quiet an error;
-- `&mut self` methods that call each other while a field is borrowed;
-- a struct that stores a reference into something it also owns, such as a parser holding a `String` and slices of it ([self-referential](#parent-pointers-and-graphs-indices-not-references));
-- lifetime annotations spreading through three signatures;
-- two parts that both want to change one value.
 
 | Error | The compiler says | Try first |
 |---|---|---|
@@ -31,6 +21,17 @@ The `help:` lines are hints, not a diagnosis: a suggested `clone` can compile an
 | [E0515](#a-reference-that-outlives-its-owner-e0515-e0597-e0716) | cannot return reference to local variable `x` | return an owned value |
 | [E0716](#a-reference-that-outlives-its-owner-e0515-e0597-e0716) | temporary value dropped while borrowed | bind the temporary with `let` |
 
+Two warnings before you start fixing.
+
+**Don't trust `help:` blindly.** The `help:` lines are hints, not a diagnosis: a suggested `clone` can compile and do the wrong thing ([moving out](#moving-out-of-a-borrow-e0507)), and a suggested type can only move the error (the Java, Kotlin and C# box [below](#the-habit-you-bring-the-error-you-meet)).
+
+**Some errors are a design problem.** Most take one local change. These signs mean the design is the cause; read [the redesign section](#when-the-error-does-not-go-away-redesign):
+
+- the third `clone` or `Rc` in one struct, added to quiet an error;
+- `&mut self` methods that call each other while a field is borrowed;
+- a struct that stores a reference into something it also owns, such as a parser holding a `String` and slices of it ([self-referential](#parent-pointers-and-graphs-indices-not-references));
+- lifetime annotations spreading through three signatures;
+- two parts that both want to change one value.
 
 ## The habit you bring, the error you meet
 
@@ -124,7 +125,7 @@ A `realloc` that moves an array leaves every pointer into it dangling. GCC 14's 
 
 <Snippet file="realloc.c" />
 
-Both lines read freed memory, and the value changes between runs. Copying a struct that owns a pointer is the other habit:
+Both lines read freed memory, and the value changes between runs. The other habit is copying a struct that owns a pointer:
 
 <Snippet file="double-free.crash.c" />
 
@@ -157,21 +158,23 @@ The clang-tidy check [`bugprone-use-after-move`](https://clang.llvm.org/extra/cl
 
 - **It only reads: change the signature** to borrow (`&[u32]`). Nothing is copied.
 - **It keeps the value, and you need yours too: clone.** The output shows a different buffer: an allocation and a copy of every element. Fine for a small value built once; a smell in a loop, when the function only reads, or when the copies must stay in sync ([clone or share](#clone-or-share-when-rcrefcellt-is-the-honest-answer)).
-- **It keeps the value, and you are done with it: move it.** Same buffer.
+- **It keeps the value, and you're done with it: move it.** Same buffer.
 
 ## Two borrows at once (E0499, E0502)
 
-A reference still used after a `push` is E0502. A borrow ends at its last use ([Mutable borrows](/learn/mutable-borrows/#a-borrow-ends-at-its-last-use)), so copy the small value out first (`let n = v.len();`) or move the use above the `push`. A `Drop` impl counts as a use at the closing `}` (E0499 here):
+A reference still used after a `push` is E0502. A borrow ends at its last use ([Mutable borrows](/learn/mutable-borrows/#a-borrow-ends-at-its-last-use)), so copy the small value out first (`let n = v.len();`) or move the use above the `push`.
+
+One borrow lasts longer than it looks: a `Drop` impl counts as a use at the closing `}` (E0499 here):
 
 <Snippet file="drop-ends-borrow.fail.rs" />
 
 The note says so: "first borrow might be used here, when `guard` is dropped". `drop(guard)` after its last use ends the borrow there.
 
-**Two elements.** The compiler does not look at index values, so `&mut v[0]` and `&mut v[3]` both borrow the whole `Vec` ([Mutable borrows](/learn/mutable-borrows/#changing-two-parts-at-once)). `swap` swaps, `split_at_mut` gives two halves that cannot overlap, and `get_disjoint_mut` (Rust 1.86) checks the indices when it runs:
+**Two elements.** The compiler doesn't look at index values, so `&mut v[0]` and `&mut v[3]` both borrow the whole `Vec` ([Mutable borrows](/learn/mutable-borrows/#changing-two-parts-at-once)). `swap` swaps, `split_at_mut` gives two halves that can't overlap, and `get_disjoint_mut` (Rust 1.86) checks the indices when it runs:
 
 <Snippet file="disjoint.rs" />
 
-**Two fields and a method.** The gotcha failed because `self.note(..)` takes `&mut self`, which borrows *all* of `self`, including the `items` being read. A field access names one field, so `items` and `log` are different places:
+**Two fields and a method.** This is the one everybody hits. The gotcha failed because `self.note(..)` takes `&mut self`, which borrows *all* of `self`, including the `items` being read. A field access names one field, so `items` and `log` are different places:
 
 <Snippet file="self-fixes.rs" />
 
@@ -191,7 +194,9 @@ Naming the field in the closure (`self.log.push(..)`) captures only `log`. [Clos
 
 ## Handing out a `&mut`
 
-Ask for a `&mut` to just the part you change: `opt.as_mut()` or `as_deref_mut()` on an `Option`, `iter_mut()`, `last_mut()` or `iter_mut().find(..)` on a `Vec`, `get_mut(key)` on a map. Use it inside `if let Some(x) = ..`, and do other work after it, where the `&mut` is over. One shape still fails: returning the `&mut` when the key is found and inserting otherwise.
+Ask for a `&mut` to just the part you change: `opt.as_mut()` or `as_deref_mut()` on an `Option`, `iter_mut()`, `last_mut()` or `iter_mut().find(..)` on a `Vec`, `get_mut(key)` on a map. Use it inside `if let Some(x) = ..`, and do other work after it, where the `&mut` is over.
+
+One shape still fails: returning the `&mut` when the key is found and inserting otherwise.
 
 <Snippet file="get-mut-return.fail.rs" />
 
@@ -203,7 +208,7 @@ The cost: `entry` takes the key by value, so the `String` is built even when the
 
 ## Moving out of a borrow (E0507)
 
-Behind a `&self` or `&mut self` you cannot take a value out of a field and leave a hole ([Ownership](/learn/ownership/#moving-out-of-things) and [Mutable borrows](/learn/mutable-borrows/#swapping-and-taking) show the error). Its `help:` suggests `clone`, which compiles and is wrong here:
+Behind a `&self` or `&mut self` you can't take a value out of a field and leave a hole ([Ownership](/learn/ownership/#moving-out-of-things) and [Mutable borrows](/learn/mutable-borrows/#swapping-and-taking) show the error). Its `help:` suggests `clone`, which compiles and is wrong here:
 
 <Snippet file="clone-is-wrong.rs" />
 
@@ -274,15 +279,18 @@ Store offsets and slice on demand, or keep owner and borrower as separate values
 This is the handle pattern of C++ game engines and ECS libraries: a `Vec` of components and an `Entity(u32)` id.
 </ForLang>
 
-Costs: an `Id` is only a number. Nothing says which `Org` it came from: the last line gets a valid but wrong department from another one. Removing a node leaves later ids pointing at the wrong entries, unless you leave a hole (`Option<Dept>`) or version the ids with a counter in each slot and each id, as the [`slotmap`](https://docs.rs/slotmap/latest/slotmap/) crate does.
+Costs: an `Id` is only a number.
+
+- Nothing says which `Org` it came from: the last line gets a valid but wrong department from another one.
+- Removing a node leaves later ids pointing at the wrong entries, unless you leave a hole (`Option<Dept>`) or version the ids with a counter in each slot and each id, as the [`slotmap`](https://docs.rs/slotmap/latest/slotmap/) crate does.
 
 ## Clone or share: when `Rc<RefCell<T>>` is the honest answer
 
-Cloning to get past an error gives you a second value. If two parts of the program must see each other's changes, that is a bug:
+Cloning to get past an error gives you a second value. If two parts of the program must see each other's changes, that's a bug:
 
 <Snippet file="shared.rs" />
 
-When the design really is "many owners of one changing value", `Rc<RefCell<T>>` says so ([Box, Rc and RefCell](/learn/smart-pointers/)). The price: the borrow rules are checked while the program runs, so a mistake is a panic, and `Rc` cannot cross threads.
+When the design really is "many owners of one changing value", `Rc<RefCell<T>>` says so ([Box, Rc and RefCell](/learn/smart-pointers/)). The price: the borrow rules are checked while the program runs, so a mistake is a panic, and `Rc` can't cross threads.
 
 | The situation | Usual answer |
 |---|---|
@@ -304,7 +312,7 @@ The signs are at the top. [Ownership](/learn/ownership/#when-ownership-feels-lik
 
 `apply` removes from the back so earlier positions stay valid.
 
-[`unsafe`](/learn/unsafe/) does not switch the checker off: it lets you do what the compiler cannot check, and a mistake there is yours. The checker also rejects some programs that would run fine, such as the conditional return in [Lifetimes](/learn/lifetimes/#where-a-borrow-really-ends); the fix is a shape it accepts, not a trick.
+What about `unsafe`? [`unsafe`](/learn/unsafe/) doesn't switch the checker off: it lets you do what the compiler can't check, and a mistake there is yours. The checker also rejects some programs that would run fine, such as the conditional return in [Lifetimes](/learn/lifetimes/#where-a-borrow-really-ends); the fix is a shape it accepts, not a trick.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

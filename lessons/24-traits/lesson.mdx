@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-A **trait** names a set of methods. A type that has those methods, and says so, can be used wherever the trait is asked for. It is what Rust uses where other languages use interfaces, abstract base classes or protocols. Outputs come from Linux on 64-bit ARM, Rust 1.99.1.
+You want one function that introduces a `Dog`, a `Robot` or anything else that can speak. Naming one type won't do, and Rust has no base class to fall back on. You need a way to say "any type that has a `speak` method".
+
+That's a **trait**: a named set of methods. A type that has those methods, and says so, can be used wherever the trait is asked for. It's what Rust uses where other languages use interfaces, abstract base classes or protocols.
 
 ## Defining a trait and implementing it
 
@@ -12,7 +14,7 @@ A **trait** names a set of methods. A type that has those methods, and says so, 
 - The first parameter means what it does in [Methods](/learn/methods/).
 - Once the trait is in scope, `Dog.speak()` is an ordinary method call ([scope](#a-traits-methods-and-scope), below).
 
-A replacement cannot call the default it replaces. There is no `super`. Writing `Speaker::shout(self)` inside `Parrot`'s `shout` names `Parrot`'s own `shout`, so it calls itself until the stack is gone:
+One trap if you're used to `super`: a replacement can't call the default it replaces. Writing `Speaker::shout(self)` inside `Parrot`'s `shout` names `Parrot`'s own `shout`, so it calls itself until the stack is gone:
 
 <Snippet file="super-call.panic.rs" />
 
@@ -29,11 +31,11 @@ A trait can hold more than methods:
 
 <Snippet file="no-fields.fail.rs" />
 
-A trait body has no fields. When the data matters, the trait asks for a method (`fn name(&self) -> &str`) and each type decides where the data is stored.
+A trait body has no fields. When the data matters, the trait asks for a method (`fn name(&self) -> &str`) and each type decides where the data lives.
 
 ## Asking for a trait: bounds
 
-A function says which trait it needs from its argument. That requirement is a **bound**.
+Here's the payoff: the function from the top of the page. It says which trait it needs from its argument, and that requirement is a **bound**.
 
 <Snippet file="bounds.rs" />
 
@@ -42,11 +44,11 @@ A function says which trait it needs from its argument. That requirement is a **
 - `+` asks for several traits: `T: Speaker + Display`.
 - Inside the function, the bounds decide which methods `T` has: `intro_a` can call `speak` because of its bound, and nothing the bound does not mention.
 
-Each call to `intro_a` uses one concrete type, chosen by the caller and known when the program is compiled: the compiler produces a copy of the function for each type. That is **static dispatch**. [Going deeper](#static-and-dynamic-dispatch-in-one-program) shows the other kind.
+Each call to `intro_a` uses one concrete type, chosen by the caller and known when the program is compiled, and the compiler produces a copy of the function for each type. That's **static dispatch**. [Going deeper](#static-and-dynamic-dispatch-in-one-program) shows the other kind.
 
 ## When the type has no impl
 
-Pass a type that has not implemented the trait, and the compiler stops at the call:
+Pass a type that hasn't implemented the trait, and the compiler stops at the call. These are the three errors you'll meet most:
 
 <Snippet file="no-impl.fail.rs" />
 
@@ -60,32 +62,19 @@ Pass a type that has not implemented the trait, and the compiler stops at the ca
 
 ## A trait's methods and scope
 
-To call a trait's method on a concrete type, the trait must be in scope in the **module** where you write the call. A `mod` block in the same file is another scope (a named container of code, covered in [Modules](/learn/modules/)):
+This one confuses everyone once: the impl is there, but the method "doesn't exist". To call a trait's method on a concrete type, the trait must be in scope in the **module** where you write the call. A `mod` block in the same file is another scope (a named container of code, covered in [Modules](/learn/modules/)):
 
 <Snippet file="not-in-scope.fail.rs" />
 
-The impl exists, and the compiler suggests `use crate::zoo::Speaker;`. Two cases need no import: a generic function with a bound `T: zoo::Speaker`, and a `&dyn zoo::Speaker`. The bound names the trait, so its methods are reachable. And `use ... as _;` brings a trait into scope for method calls without taking its name:
+The compiler suggests `use crate::zoo::Speaker;`. Two cases need no import: a generic function with a bound `T: zoo::Speaker`, and a `&dyn zoo::Speaker`. The bound names the trait, so its methods are reachable. And `use ... as _;` brings a trait into scope for method calls without taking its name:
 
 <Snippet file="scope-ok.rs" />
 
-The **prelude** (the names every module gets without writing `use`) already includes `Iterator`, `Clone`, `Default` and other common traits, which is why you do not usually import those. [Its page](https://doc.rust-lang.org/std/prelude/index.html) lists them.
-
-## Two traits, one method name
-
-Two traits can have a method with the same name. A type's own method wins over a trait's. To pick a trait yourself, name it:
-
-<Snippet file="explicit-call.rs" />
-
-- `Vehicle::start(&car)` calls the `Vehicle` version, passing the receiver by hand.
-- `<Car as Appliance>::make()` is the **fully qualified** form. With no `self` there is no receiver to guide the choice, so you name the type and the trait.
-
-A type may implement both traits, even when both have a default `start`. The error comes only from a bare call that could mean either:
-
-<Snippet file="same-default.fail.rs" />
+Why don't you import `Iterator` or `Clone`? The **prelude** (the names every module gets without writing `use`) already includes them, along with `Default` and other common traits. [Its page](https://doc.rust-lang.org/std/prelude/index.html) lists them.
 
 ## Traits for types you did not write
 
-You can implement your trait for any type, including `i32`, `&str` and `Vec<T>`:
+Interfaces in most languages can't do this: you can implement your trait for any type, including `i32`, `&str` and `Vec<T>`:
 
 <Snippet file="foreign.rs" />
 
@@ -95,7 +84,7 @@ You can implement your trait for any type, including `i32`, `&str` and `Vec<T>`:
 
 `impl<T: Display> Shout for T` gave `Shout` to `&str`, `i32` and `Robot` at once. The standard library's [`ToString`](https://doc.rust-lang.org/std/string/trait.ToString.html) reaches every `Display` type this way.
 
-There is a limit. You may write `impl Trait for Type` if the trait **or** the type is defined in your own crate (your package's code). This is the **orphan rule**:
+There's a limit. You may write `impl Trait for Type` if the trait **or** the type is defined in your own crate (your package's code). This is the **orphan rule**:
 
 | Trait | Type | Allowed? | Shown by |
 |---|---|---|---|
@@ -106,7 +95,7 @@ There is a limit. You may write `impl Trait for Type` if the trait **or** the ty
 
 <Snippet file="orphan.fail.rs" />
 
-[E0117](/errors/#E0117) is the orphan rule. Traits can take type parameters (`From<T>` does), and `impl From<Meters> for f64` is accepted when `Meters` is your type, because it appears among the trait's parameters. The [Reference](https://doc.rust-lang.org/reference/items/implementations.html) states the full rule.
+[E0117](/errors/#E0117) is the orphan rule. (The exception in the last row: traits can take type parameters, as `From<T>` does, and `impl From<Meters> for f64` is accepted when `Meters` is your type, because it appears among the trait's parameters. The [Reference](https://doc.rust-lang.org/reference/items/implementations.html) states the full rule.)
 
 The way around is a **newtype**: a one-field struct that wraps the foreign type. The wrapper is yours, so the impl is allowed:
 
@@ -118,7 +107,7 @@ A trait can require another trait. `Pet: Speaker` reads "to be a `Pet`, a type m
 
 <Snippet file="supertrait.rs" />
 
-A bound on `Pet` gives access to `Speaker`'s methods too, as `loud` shows. This is not inheritance: it is a promise about what else the type implements, and breaking it gives E0277 again:
+A bound on `Pet` gives access to `Speaker`'s methods too, as `loud` shows. This isn't inheritance. It's a promise about what else the type implements, and breaking it gives E0277 again:
 
 <Snippet file="supertrait.fail.rs" />
 
@@ -128,9 +117,9 @@ A trait can leave a **type** or a **constant** for each implementing type to cho
 
 <Snippet file="assoc.rs" />
 
-`C::Item` means "the `Item` of whichever `C` this is", and `C::KIND` reads the constant. `&'static str` is the type of a string literal such as `"names"` ([Lifetimes](/learn/lifetimes/) explains `'static`). `alloc::string::String` is the full path of the standard library's `String`.
+`C::Item` means "the `Item` of whichever `C` this is", and `C::KIND` reads the constant. (`&'static str` is the type of a string literal such as `"names"`, which [Lifetimes](/learn/lifetimes/) explains. `alloc::string::String` in the output is the full path of the standard library's `String`.)
 
-`Iterator` has a `type Item` like this ([Iterators](/learn/iterators/) writes one). In Java, `Iterator<T>` lets the user of the interface pick `T`. Here each implementing type writes its `Item` once, so the trait is plain `Iterator`.
+You've used one already: `Iterator` has a `type Item` like this ([Iterators](/learn/iterators/) writes one). In Java, `Iterator<T>` lets the user of the interface pick `T`. Here each implementing type writes its `Item` once, so the trait is plain `Iterator`.
 
 ## Returning "something that implements a trait"
 
@@ -138,11 +127,13 @@ A trait can leave a **type** or a **constant** for each implementing type to cho
 
 <Snippet file="impl-return.fail.rs" />
 
-`impl Speaker` means one concrete type that the compiler knows and the caller does not name. When the answer depends on run-time data, the compiler suggests a **trait object**: `Box<dyn Speaker>`, a pointer to any value that implements the trait. [`Box<T>`](/learn/ownership/#boxt-one-value-on-the-heap) is an owned pointer to a value on the heap, and `dyn` marks that the method is looked up while the program runs ([Trait objects](/learn/trait-objects/)):
+`impl Speaker` means one concrete type that the compiler knows and the caller doesn't name. When the answer depends on run-time data, the compiler suggests a **trait object**: `Box<dyn Speaker>`, a pointer to any value that implements the trait.
+
+[`Box<T>`](/learn/ownership/#boxt-one-value-on-the-heap) is an owned pointer to a value on the heap, and `dyn` marks that the method is looked up while the program runs ([Trait objects](/learn/trait-objects/)):
 
 <Snippet file="impl-return.rs" />
 
-A trait is not a type, so its bare name cannot stand where a type goes. Programmers used to interfaces write this first:
+A trait isn't a type, so its bare name can't stand where a type goes. If you're used to interfaces, you'll write this first:
 
 <Snippet file="bare-trait.fail.rs" />
 
@@ -177,13 +168,13 @@ Embedding shares code, but it is not a default method: the embedded type cannot 
 
 <Snippet file="embedding.go" />
 
-Go has a real strength: `Robot` was written before `Speaker` existed and nobody had to touch it. Rust gets there when the trait or the type is yours (`foreign.rs` did it for `i32`). Go's larger win is when both come from elsewhere:
+Go has a real strength here: `Robot` was written before `Speaker` existed and nobody had to touch it. Rust gets there when the trait or the type is yours (`foreign.rs` did it for `i32`). Go's larger win is when both come from elsewhere:
 
 <Snippet file="third-party.go" />
 
 In Rust that is the orphan rule's "no" row: use a newtype and forward the methods you need.
 
-The explicit impl buys something: `explicit-call.rs` has a `Car` with two `start` methods, one per trait. A Go type has one method per name, so every interface that asks for `Start()` gets the same one:
+The explicit impl buys something: `explicit-call.rs` ([below](#two-traits-one-method-name)) has a `Car` with two `start` methods, one per trait. A Go type has one method per name, so every interface that asks for `Start()` gets the same one:
 
 <Snippet file="duplicate-method.fail.go" />
 
@@ -205,7 +196,7 @@ What Go cannot do is add a method to a type declared in another package, such as
 | two interfaces with the same default: Java and Kotlin refuse the class until it overrides | both impls compile; the error is at a bare call |
 | an `abstract class` that has fields | a struct with the fields, and a trait with getter methods |
 
-A trait is not an abstract class. It holds no fields, so a Kotlin or C# interface property becomes a getter method, and there is no struct inheritance ([Methods](/learn/methods/#no-inheritance)). Shared state lives in a struct your type contains; shared behaviour lives in default methods or a blanket impl.
+A trait isn't an abstract class. It holds no fields, so a Kotlin or C# interface property becomes a getter method, and there's no struct inheritance ([Methods](/learn/methods/#no-inheritance)). Shared state lives in a struct your type contains; shared behaviour lives in default methods or a blanket impl.
 
 A class has to be edited to implement an interface, which you cannot do to a library class, so the answer there is a wrapper that holds the library object. Rust has the wrapper too (the newtype above), and when the trait is yours it also lets you implement it on the library type directly.
 </ForLang>
@@ -308,7 +299,9 @@ For a type with no `speak()`, `g++` reports the failed requirement:
 
 <Snippet file="concept.fail.cpp" />
 
-A Rust bound is stricter: the type must have said `impl Speaker`. Virtual functions also change the object. On this machine (64-bit ARM, `g++`), adding a `virtual` function takes `sizeof` from 1 to 8, room for the hidden pointer to the table of virtual functions:
+A Rust bound is stricter: the type must have said `impl Speaker`.
+
+Virtual functions also change the object. On this machine (64-bit ARM, `g++`), adding a `virtual` function takes `sizeof` from 1 to 8, room for the hidden pointer to the table of virtual functions:
 
 <Snippet file="virtual-size.cpp" />
 
@@ -330,6 +323,19 @@ A plain `Vec` of two different types is refused for the same reason (all element
 
 <Snippet file="mixed-vec.fail.rs" />
 
+## Two traits, one method name
+
+Two traits can have a method with the same name. A type's own method wins over a trait's. To pick a trait yourself, name it:
+
+<Snippet file="explicit-call.rs" />
+
+- `Vehicle::start(&car)` calls the `Vehicle` version, passing the receiver by hand.
+- `<Car as Appliance>::make()` is the **fully qualified** form. With no `self` there is no receiver to guide the choice, so you name the type and the trait.
+
+A type may implement both traits, even when both have a default `start`. The error comes only from a bare call that could mean either:
+
+<Snippet file="same-default.fail.rs" />
+
 ## Why the orphan rule exists
 
 Without it, two crates could implement the same trait for the same type, and Rust would not know which to use (the property that prevents this is **coherence**). The same reasoning applies in your own crate: two impls that could both apply to one type are refused ([E0119](/errors/#E0119)):
@@ -340,7 +346,9 @@ Without it, two crates could implement the same trait for the same type, and Rus
 
 ## `derive` is a trait impl
 
-Each name in `#[derive(Debug, Clone)]` is a trait, and the compiler writes the `impl` block from the fields ([Structs](/learn/structs/)). Write one by hand when the generated one is wrong or no `derive` exists, as for `Display`; [Common traits](/learn/common-traits/) says which to derive. A trait can also have no methods at all, like `Copy`: implementing it is a statement about the type ([`std::marker`](https://doc.rust-lang.org/std/marker/index.html) lists such traits).
+Each name in `#[derive(Debug, Clone)]` is a trait, and the compiler writes the `impl` block from the fields ([Structs](/learn/structs/)). Write one by hand when the generated one is wrong or no `derive` exists, as for `Display`; [Common traits](/learn/common-traits/) says which to derive.
+
+A trait can also have no methods at all, like `Copy`: implementing it is a statement about the type ([`std::marker`](https://doc.rust-lang.org/std/marker/index.html) lists such traits).
 
 ## A trait or an enum?
 
@@ -351,7 +359,9 @@ Both answer "this value is one of several kinds"; they differ in who can add a k
 | The kinds | listed in one place; adding one means editing the enum | any crate can add a type with an `impl` |
 | `match` over the kinds | the compiler checks that every case is covered | not directly: the code sees the trait's methods, not the concrete type |
 
-When you know every kind (the commands of a protocol), an enum lets the compiler check each place that handles them. When other code should add kinds (plugins, a library that calls your code), use a trait. Neither is better in general.
+When you know every kind (the commands of a protocol), an enum lets the compiler check each place that handles them. When other code should add kinds (plugins, a library that calls your code), use a trait. Neither wins in general.
+
+Outputs come from Linux on 64-bit ARM, Rust 1.99.1.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

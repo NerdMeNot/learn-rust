@@ -14,11 +14,11 @@ This is Java Streams, C# LINQ, Kotlin sequences and Python generators. It is **n
 
 ## Closures in two minutes
 
-Almost every iterator method takes a **closure**: a small function written inline, as `|parameters| body`. It's the same idea as `x => x * 2` in TypeScript, `lambda x: x * 2` in Python, `{ x -> x * 2 }` in Kotlin, `x -> x * 2` in Java and C#, or a `func` literal in Go.
+Almost every iterator method takes a **closure**, the inline function `|parameters| body` from the [closures lesson](/learn/closures/). It's `x => x * 2` in TypeScript, `lambda x: x * 2` in Python, `{ x -> x * 2 }` in Kotlin, `x -> x * 2` in Java and C#, or a `func` literal in Go.
 
 <Snippet file="closures-quick.rs" />
 
-Types are usually inferred, a closure can use the variables around it (`limit` above), and `|x| x * 3` reads as "for each item, give me three times it". The [closures lesson](/learn/closures/) covers the rest.
+`|x| x * 3` reads as "for each item, give me three times it", and the closure can use the variables around it (`limit` above).
 
 ## Why iterators hand you references
 
@@ -236,7 +236,9 @@ From a collection you pick `iter()` (items are `&T`), `iter_mut()` (`&mut T`) or
 
 <Snippet file="sources.rs" />
 
-Ranges, text ([strings lesson](/learn/strings/)) and maps are all iterators. A `HashMap`'s order changes between runs, on purpose; sort, or use a `BTreeMap`. `std::iter` builds iterators from nothing: `repeat`, `repeat_n`, `once`, `successors` (each item from the one before) and `from_fn` (a closure returning `Some` until `None`).
+Ranges, text ([strings lesson](/learn/strings/)) and maps all give you iterators. A `HashMap`'s order changes between runs, on purpose; sort, or use a `BTreeMap`.
+
+`std::iter` builds iterators from nothing: `repeat`, `repeat_n`, `once`, `successors` (each item from the one before) and `from_fn` (a closure returning `Some` until `None`).
 
 ## Adaptors
 
@@ -312,7 +314,14 @@ Floats are the catch. `max()` needs `Ord` (any two items can be compared), and `
 
 <Snippet file="max-float.fail.rs" />
 
-The fix is [`total_cmp`](https://doc.rust-lang.org/std/primitive.f64.html#method.total_cmp), which gives floats a complete order (with `NaN` at the ends), used through `max_by` or `min_by`. For plain numbers, `fold(f64::INFINITY, f64::min)` also works. Other languages make the choice for you, and not consistently. On the list `[1, NaN, 3]`, run on this site's runner (Java 25, .NET 10): Java's `DoubleStream.max()` gives `NaN`, but `Stream.min(Comparator.naturalOrder())` gives `1.0`; C#'s `Max()` gives `3` while `Min()` gives `NaN`. Rust makes you pick, and the pick is visible in the code.
+The fix is [`total_cmp`](https://doc.rust-lang.org/std/primitive.f64.html#method.total_cmp), which gives floats a complete order (with `NaN` at the ends), used through `max_by` or `min_by`. For plain numbers, `fold(f64::INFINITY, f64::min)` also works.
+
+Annoying? Other languages make the choice for you, and not consistently. On the list `[1, NaN, 3]`, run on this site's runner (Java 25, .NET 10):
+
+- Java's `DoubleStream.max()` gives `NaN`, but `Stream.min(Comparator.naturalOrder())` gives `1.0`.
+- C#'s `Max()` gives `3` while `Min()` gives `NaN`.
+
+Rust makes you pick, and the pick is visible in the code.
 
 ## Consumers: searching and folding
 
@@ -362,7 +371,9 @@ The standard library has no `group_by` or `counts` on iterators. The usual patte
 
 <Snippet file="custom-iterator.rs" />
 
-`type Item = u64` says what `next` hands out; the struct holds what the iterator remembers between calls. The `?` after `checked_add` returns `None` as soon as an addition would overflow, so the iterator ends by itself. (It ends two numbers early, because it checks the number after the one it returns. Being exact needs a little more state.) An iterator can also go on forever, like `repeat` and `cycle`; the consumer then stops it, as `take_while` does here.
+`type Item = u64` says what `next` hands out; the struct holds what the iterator remembers between calls.
+
+The `?` after `checked_add` returns `None` as soon as an addition would overflow, so the iterator ends by itself. (It ends two numbers early, because it checks the number after the one it returns. Being exact needs a little more state.) An iterator can also go on forever, like `repeat` and `cycle`; the consumer then stops it, as `take_while` does here.
 
 Java's `Iterator` and C#'s `IEnumerator` split this across two calls (`hasNext()`/`next()`, `MoveNext()`/`Current`); Rust's `Option` does both. Python generators and C#'s `yield return` build the state for you; stable Rust has no `yield` yet, so keep it in a struct or use `iter::from_fn`.
 
@@ -372,7 +383,9 @@ A chain like `nums.iter().filter(..).map(..)` is not a list of steps kept for la
 
 <Snippet file="chain-type.rs" />
 
-`Map` holds a `Filter`, which holds the slice iterator. `next()` on the `Map` calls it on the `Filter`, which calls it on the slice iterator until an item passes. The closures here capture nothing, so they take no space, and the whole chain is 16 bytes on the stack: the slice iterator's two pointers. Nothing is on the heap, and there's no list of callbacks underneath.
+`Map` holds a `Filter`, which holds the slice iterator. `next()` on the `Map` calls it on the `Filter`, which calls it on the slice iterator until an item passes.
+
+The closures here capture nothing, so they take no space, and the whole chain is 16 bytes on the stack: the slice iterator's two pointers. Nothing is on the heap, and there's no list of callbacks underneath.
 
 Each closure has its own type, so the compiler knows which code every `next()` calls. In an optimized build it typically inlines all of it into the loop you'd write by hand, and iterating a slice lets it drop the bounds checks `v[i]` may need. The Rust Book shows this in [Comparing Performance: Loops vs. Iterators](https://doc.rust-lang.org/book/ch13-04-performance.html), and the [Compiler Explorer](https://godbolt.org/) shows the machine code for your own chain.
 
@@ -383,7 +396,13 @@ Two honest caveats:
 
 ## You can't change a `Vec` while iterating it
 
-In Java this is usually a `ConcurrentModificationException` at runtime (the JDK documents the check as best-effort). In Python, appending to a list while you loop over it can loop forever. In C++ it's undefined behaviour, because `push_back` may move the elements and leave the iterator pointing at freed memory. In Rust, it doesn't compile:
+Every language has a story about this bug:
+
+- In Java it's usually a `ConcurrentModificationException` at runtime (the JDK documents the check as best-effort).
+- In Python, appending to a list while you loop over it can loop forever.
+- In C++ it's undefined behaviour, because `push_back` may move the elements and leave the iterator pointing at freed memory.
+
+In Rust, it doesn't compile:
 
 <Snippet file="push-while-iterating.fail.rs" />
 

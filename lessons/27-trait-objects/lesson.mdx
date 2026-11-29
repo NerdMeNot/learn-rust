@@ -2,7 +2,9 @@
 
 ## A value whose type you have forgotten
 
-A **trait object** is a value of some type that implements a [trait](/learn/traits/), where the code no longer knows which type. You write its type as `dyn Shape`. A call like `s.area()` is looked up at run time through a table of the type's methods (a **vtable**). That is **dynamic dispatch**, what interface values do in most languages.
+You want one list that holds a square and a rectangle, and generics can't do it: a `Vec<T>` holds one type. What you need is a value whose exact type the code has forgotten, keeping only what the trait promises.
+
+That's a **trait object**: a value of some type that implements a [trait](/learn/traits/), where the code no longer knows which type. You write its type as `dyn Shape`. A call like `s.area()` is looked up at run time through a table of the type's methods (a **vtable**). That's **dynamic dispatch**, what interface values do in most languages.
 
 The same trait can be held three ways:
 
@@ -12,7 +14,7 @@ The same trait can be held three ways:
 - `&mut dyn Shape` borrows it for changing. `double` scaled the same `sq` that `show` printed.
 - `Box<dyn Shape>` owns it. A `Box` is an owned pointer to a value on the heap, freed when the box is dropped (`Box` gets its own lesson, [Smart pointers](/learn/smart-pointers/#boxt-one-owner-on-the-heap)). `Box::new(sq)` moved `sq` onto the heap, and the `Vec` owns the boxes.
 
-Default methods like `describe` work through a `dyn` too. Through a `dyn Shape` you can call the trait's methods and those of its **supertraits** (traits it requires, written `trait Shape: Debug`; see [Traits](/learn/traits/#supertraits)), and nothing of the concrete type's own. The `Rect` is still in there, but its fields are out of reach:
+Default methods like `describe` work through a `dyn` too. Through a `dyn Shape` you can call the trait's methods and those of its **supertraits** (traits it requires, written `trait Shape: Debug`; see [Traits](/learn/traits/#supertraits)). Nothing of the concrete type's own is reachable. The `Rect` is still in there, but its fields are out of reach:
 
 <Snippet file="forgotten.fail.rs" />
 
@@ -22,7 +24,7 @@ To hand a boxed shape to a function that wants `&dyn Shape`, `&boxed` is not eno
 
 <Snippet file="box-to-ref.fail.rs" />
 
-The compiler treats the whole `Box<dyn Shape>` as the shape, and a box does not implement `Shape`. Borrow what is inside it: `boxed.as_ref()` or `&*boxed`.
+The compiler treats the whole `Box<dyn Shape>` as the shape, and a box doesn't implement `Shape`. Borrow what's inside it: `boxed.as_ref()` or `&*boxed`.
 
 ## Why not a `Vec<Shape>`?
 
@@ -30,9 +32,12 @@ The gotcha near the top of the page tried that, and the compiler said "expected 
 
 <Snippet file="vec-dyn.fail.rs" />
 
-There are two errors. A `Vec<T>` stores items side by side, so every `T` needs a size known at compile time, and a `dyn Shape` might be 4 bytes or much more. And the `vec!` is refused, because all items of a `Vec` have one type. A `Box<dyn Shape>` is one type of one size.
+There are two errors:
 
-The check happens where the box is made. A type that does not implement the trait never gets in:
+- A `Vec<T>` stores items side by side, so every `T` needs a size known at compile time, and a `dyn Shape` might be 4 bytes or much more.
+- The `vec!` is refused, because all items of a `Vec` have one type.
+
+A `Box<dyn Shape>` is one type of one size, which fixes both. The check happens where the box is made, so a type that doesn't implement the trait never gets in:
 
 <Snippet file="not-implemented.fail.rs" />
 
@@ -56,16 +61,18 @@ The [traits lesson](/learn/traits/#static-and-dynamic-dispatch-in-one-program) c
 - `show_generic<T>` is compiled once per type it is used with ([Generics](/learn/generics/)): two functions in this build.
 - `show_dyn` is compiled once. The type is `dyn Shape` for every caller, and the real size (4, then 8) is found through the pointer.
 
-A call through the table is an indirect call, and the Rust Book notes that it prevents inlining the method. That alone does not make `dyn` slow. A JIT (the JVM's, .NET's) can inline an interface call from what it has seen while running. Rust compiles ahead of time with no such profile, so the source decides. Whether it matters is a measurement to make with `cargo run --release`; this page times nothing, because its runner builds only debug programs ([Hello, World](/learn/hello-world/)).
+Is `dyn` slow? A call through the table is an indirect call, and the Rust Book notes that it prevents inlining the method. That alone doesn't make `dyn` slow. A JIT (the JVM's, .NET's) can inline an interface call from what it has seen while running; Rust compiles ahead of time with no such profile, so the source decides.
+
+Whether it matters is a measurement to make with `cargo run --release`. This page times nothing, because its runner builds only debug programs ([Hello, World](/learn/hello-world/)).
 
 **Which to pick.** Default to a generic. Use `dyn` when a collection or field must hold several types, or the type is only known at run time. Two costs sit behind that default:
 
-- **A type parameter spreads.** A struct holding a `Canvas<S>` must carry `S` too, and so must the struct holding that; `App<Square>` and `App<Rect>` are different types. A `Box<dyn Shape>` field keeps the type out of every signature. That is a common reason for `dyn` in struct fields.
+- **A type parameter spreads.** A struct holding a `Canvas<S>` must carry `S` too, and so must the struct holding that; `App<Square>` and `App<Rect>` are different types. A `Box<dyn Shape>` field keeps the type out of every signature, which is a common reason for `dyn` in struct fields.
 - **One copy per type is more code.** Each type adds a copy of the generic function (`two copies of show_generic: true`). `dyn` has one. This page measures neither code size nor compile time.
 
 <Snippet file="spread.rs" />
 
-What `dyn` buys is flexibility. `-> impl Shape` names one type ([Traits](/learn/traits/#returning-something-that-implements-a-trait) shows the error); when the type depends on data, `Box<dyn Shape>` can return either. That is plugin-like code: a name from a config file, and one function that hands back the matching implementation.
+What `dyn` buys is flexibility. `-> impl Shape` names one type ([Traits](/learn/traits/#returning-something-that-implements-a-trait) shows the error); when the type depends on data, `Box<dyn Shape>` can return either. Think plugin-like code: a name from a config file, and one function that hands back the matching implementation.
 
 <Snippet file="return-box.rs" />
 
@@ -84,7 +91,7 @@ If you write all the types and the list is closed, a third option is an `enum`, 
 ## Translating from what you know
 
 <ForLang only="go">
-A Go interface value is a two-word pair: a pointer to information about the type (which leads to the method table) and a pointer to the data ([Go Data Structures: Interfaces](https://research.swtch.com/interfaces) draws it). A Rust `&dyn Shape` is a pair of the same shape and size (16 bytes on a 64-bit machine).
+You already know this one. A Go interface value is a two-word pair: a pointer to information about the type (which leads to the method table) and a pointer to the data ([Go Data Structures: Interfaces](https://research.swtch.com/interfaces) draws it). A Rust `&dyn Shape` is a pair of the same shape and size (16 bytes on a 64-bit machine).
 
 <Snippet file="iface-size.go" />
 
@@ -123,11 +130,11 @@ Put the method in the trait with a default body instead.
 <ForLang only="java kotlin csharp">
 In Java, Kotlin and C#, a variable of an interface type holds a reference to an object, so `List<Shape>` needs nothing extra, and a call picks the method from the object's class when it runs. Rust writes both parts in the type: the pointer and `dyn`. The table pointer sits beside the reference ([below](#what-a-dyn-pointer-is-made-of)).
 
-On the JVM a generic bound is not the compile-time form. Java and Kotlin erase it ([Generics](/learn/generics/)): the compiled `twice` takes a `Shape`, one body for every type, so `s.area()` is still an interface call.
+On the JVM a generic bound isn't the compile-time form. Java and Kotlin erase it ([Generics](/learn/generics/)): the compiled `twice` takes a `Shape`, one body for every type, so `s.area()` is still an interface call.
 
 <Snippet file="erased-bound.java" />
 
-Rust's `<T: Shape>` is compiled once per type, with a direct call. In C# the close match is a **struct** type argument. A struct behind an interface is boxed, like a `Square` in a `Box<dyn Shape>`; a struct as the type argument is not:
+Rust's `<T: Shape>` is compiled once per type, with a direct call. In C# the close match is a **struct** type argument. A struct behind an interface is boxed, like a `Square` in a `Box<dyn Shape>`; a struct as the type argument isn't:
 
 <Snippet file="struct-boxed.cs" />
 
@@ -228,7 +235,7 @@ What the printed facts say:
 - `Option<Box<dyn Shape>>` is still 16: a box is never null, so `None` takes that spot.
 - `size_of_val` returns 4 for the square and 8 for the rect, from the same `Box<dyn Shape>` type. The real size and alignment must travel with the pointer.
 
-The Reference says a vtable holds a pointer to each method's implementation, supertraits included. The sizes above and the drop below need more, and in practice rustc also keeps drop, size and alignment in the table. The Reference leaves the rest unspecified and says not to rely on two-word pointers, though they are today.
+The Reference says a vtable holds a pointer to each method's implementation, supertraits included. The sizes above and the drop below need more, and in practice rustc also keeps drop, size and alignment in the table. (The Reference leaves the rest unspecified and says not to rely on two-word pointers, though they are today.)
 
 <Snippet file="drop-dyn.rs" />
 
@@ -246,7 +253,12 @@ The compiler must be able to build a table with one function pointer per method.
 
 <Snippet file="incompatible.fail.rs" />
 
-The error names both reasons. A method returning `Self` has no fixed return type through a `dyn`. A method with its own type parameter would need a table entry for every type it is called with. The [Reference](https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility) lists the full rules ("dyn compatible" was called "object safe"), such as no `Sized` supertrait (`Sized` marks a size known at compile time) and no function without `self`, like `fn new() -> Self`.
+The error names both reasons:
+
+- A method returning `Self` has no fixed return type through a `dyn`.
+- A method with its own type parameter would need a table entry for every type it's called with.
+
+The [Reference](https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility) lists the full rules ("dyn compatible" was called "object safe"), such as no `Sized` supertrait (`Sized` marks a size known at compile time) and no function without `self`, like `fn new() -> Self`.
 
 A method can stay if it says it needs a concrete type:
 
@@ -262,7 +274,7 @@ A method can stay if it says it needs a concrete type:
 
 <Snippet file="clone.fail.rs" />
 
-Adding `trait Shape: Clone` does not help. `Clone` requires a sized type, and a `Sized` supertrait makes the trait not dyn compatible, so it could no longer be `dyn`:
+Adding `trait Shape: Clone` doesn't help. `Clone` requires a sized type, and a `Sized` supertrait makes the trait not dyn compatible, so it could no longer be `dyn`:
 
 <Snippet file="clone-supertrait.fail.rs" />
 
@@ -288,7 +300,7 @@ In the last two lines, coercing the `&Box<dyn Shape>` itself asks about the box,
 
 Needing a downcast often means the types are a closed list, where an enum with `match` (the table above) is the better fit. For an open set, such as plugins or error types, a downcast is normal.
 
-Trait objects ask for more typing than the languages above: `Box::new` at each insertion, `clone_box` for copies, no fields in a trait. In return a `Square` stays 4 bytes whether or not a `dyn` ever points at it, as in Go and unlike a C++ class with `virtual` methods.
+Yes, trait objects ask for more typing than the languages above: `Box::new` at each insertion, `clone_box` for copies, no fields in a trait. In return a `Square` stays 4 bytes whether or not a `dyn` ever points at it, as in Go and unlike a C++ class with `virtual` methods.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

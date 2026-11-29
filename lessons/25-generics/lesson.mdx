@@ -2,6 +2,8 @@
 
 ## Generic functions
 
+You've written a function that returns the first and last item of a list of `i32`. Now you need it for `&str`. Copying the function and changing one type is the wrong answer.
+
 A **generic** function is written once with a placeholder for a type, usually `T`, and the compiler fills it in at each call. [Reading signatures](/learn/reading-signatures/) shows where the `<T>` goes; this lesson is about what it does.
 
 <Snippet file="generic-fn.rs" />
@@ -11,15 +13,15 @@ A **generic** function is written once with a placeholder for a type, usually `T
 - An empty list says nothing about `T`, so `first_and_last::<f64>(&[])` names it with the turbofish ([`::<>`](/learn/declarations-types/#as-and-the-turbofish)).
 - `T: Default` is a **bound**: "`T` must have a default value". Bounds get their own section below.
 
-`zero` mentions `T` only in its result, so a call with nothing to go on is an error:
+`zero` mentions `T` only in its result. Call it with nothing to go on and the compiler can't guess:
 
 <Snippet file="return-only.fail.rs" />
 
-`help:` offers a type on the `let`; `zero::<i32>()` does the same job. This is E0283. `Vec::new()` with no use gave E0282 in [Declarations and types](/learn/declarations-types/#the-type-is-often-optional); both are the "type annotations needed" family.
+`help:` offers a type on the `let`; `zero::<i32>()` does the same job. This is E0283, from the same "type annotations needed" family as the E0282 that `Vec::new()` gave in [Declarations and types](/learn/declarations-types/#the-type-is-often-optional).
 
 ## Generic structs and enums
 
-Structs and enums take type parameters the same way. `Vec<T>`, `Option<T>` and `Result<T, E>` are ordinary types declared like this, and `Maybe<T>` below has the shape of `Option<T>`.
+Structs and enums take type parameters the same way. You've been using them all along: `Vec<T>`, `Option<T>` and `Result<T, E>` are ordinary types declared like this, and `Maybe<T>` below has the shape of `Option<T>`.
 
 <Snippet file="generic-types.rs" />
 
@@ -30,11 +32,11 @@ Structs and enums take type parameters the same way. `Vec<T>`, `Option<T>` and `
 
 ## Bounds: what `T` may do
 
-Inside a generic body, `T` could be any type, so a bare `T` has no `{}`, no `==` and no `.clone()`: the body can move it, borrow it and store it. Anything more must be asked for in a **bound**, the name of a [trait](/learn/traits/) (an ability a type can have):
+This is where most first generic functions break. Inside a generic body, `T` could be any type, so a bare `T` has no `{}`, no `==` and no `.clone()`. The body can move it, borrow it and store it, and that's all. Anything more must be asked for in a **bound**, the name of a [trait](/learn/traits/) (an ability a type can have):
 
 <Snippet file="bare-t.fail.rs" />
 
-The `help:` writes the bound for you. These are the ones you will ask for most; [Common traits](/learn/common-traits/) says what each means.
+The `help:` writes the bound for you. These are the ones you'll ask for most; [Common traits](/learn/common-traits/) says what each means.
 
 | To do this with a `T` | Ask for |
 |---|---|
@@ -48,7 +50,10 @@ The `help:` writes the bound for you. These are the ones you will ask for most; 
 | `T::default()` | `Default` |
 | turn a `u8` or `u32` into a `u64` | `Into<u64>` |
 
-`f64` has `PartialOrd` but not `Ord`: `NaN` is neither less than nor greater than anything, so `sort()` on floats is refused ([Common traits](/learn/common-traits/#equality-order-and-hashing)). Leave a needed bound out and the error is inside the body; pass a type that lacks it and the error is at the call ([Reading signatures](/learn/reading-signatures/#the-bound-is-checked-where-you-write-it) shows both).
+Two things to know about that table:
+
+- `f64` has `PartialOrd` but not `Ord`: `NaN` is neither less than nor greater than anything, so `sort()` on floats is refused ([Common traits](/learn/common-traits/#equality-order-and-hashing)).
+- Leave a needed bound out and the error is inside the body; pass a type that lacks it and the error is at the call ([Reading signatures](/learn/reading-signatures/#the-bound-is-checked-where-you-write-it) shows both).
 
 `a + b` is the odd row, and the [gotcha](#gotcha) above is about it. `T: Add` says two `T`s can be added, but the sum has a type of its own, `T::Output`, and for `&i32` it is `i32`:
 
@@ -60,7 +65,9 @@ The `help:` writes the bound for you. These are the ones you will ask for most; 
 
 <Snippet file="multiple-bounds.rs" />
 
-`+` asks for all the bounds, and `where` moves them after the signature ([Traits](/learn/traits/#asking-for-a-trait-bounds) shows all three forms). Each `impl` parameter is its own hidden type parameter, so `pair_impl(1, "one")` works. With one `T` for both the arguments must match:
+`+` asks for all the bounds, and `where` moves them after the signature ([Traits](/learn/traits/#asking-for-a-trait-bounds) shows all three forms).
+
+`T` and `impl` look interchangeable, but they aren't quite. Each `impl` parameter is its own hidden type parameter, so `pair_impl(1, "one")` works. With one `T` for both, the arguments must match:
 
 <Snippet file="same-type.fail.rs" />
 
@@ -80,7 +87,7 @@ A list has no `show`; the error says a bound is missing and points at the `impl`
 
 <Snippet file="conditional-impl.fail.rs" />
 
-Put bounds on the `impl` that needs them, not on the struct. A bound on the struct is demanded of every `impl` that mentions it, even one whose methods do not use it:
+So where do bounds go? On the `impl` that needs them, not on the struct. A bound on the struct is demanded of every `impl` that mentions it, even one whose methods don't use it:
 
 <Snippet file="struct-bound.fail.rs" />
 
@@ -88,43 +95,13 @@ The API Guidelines agree: [Data structures do not duplicate derived trait bounds
 
 The same works for a trait: `impl<T: Display> Shout for T` gives `Shout` to every type that meets the bound, types written later too. This blanket impl runs in [Traits](/learn/traits/#traits-for-types-you-did-not-write); `ToString` is one.
 
-## Traits with their own parameters
-
-A trait can take type parameters too, and one type can implement it once for each:
-
-<Snippet file="generic-trait.rs" />
-
-The type you ask for picks the impl.
-
-<ForLang only="java">
-
-Java refuses the same shape: one class cannot implement two parameterizations of one interface.
-
-<Snippet file="two-args.fail.java" />
-
-</ForLang>
-
-<ForLang only="csharp">
-
-C# allows it, as Rust does:
-
-<Snippet file="two-args.cs" />
-
-</ForLang>
-
-A parameter can have a default. [`Add`](https://doc.rust-lang.org/std/ops/trait.Add.html) is `Add<Rhs = Self>`, so `impl Add for Meters` means `Add<Meters>`, and a bare `T: Add` means `Add<T>`, which is why the gotcha can add two `T`s.
-
-<Snippet file="default-param.rs" />
-
-When a type should have only one answer, a trait uses an associated type instead, as `Add` does for `Output` and `Iterator` does for `Item` ([Traits](/learn/traits/#associated-types-and-constants)).
-
 ## Const generics
 
-A **const generic** is a number, not a type, known when the program is compiled. It is how a function or type works with arrays of any length:
+How do you write one function for `[i32; 3]` and `[i32; 4]`? They're different types. A **const generic** is a number, not a type, known when the program is compiled, and it's how a function or type works with arrays of any length:
 
 <Snippet file="const-generic.rs" />
 
-`[i32; 3]` and `[i32; 4]` are different types, so `sum` takes the length as a parameter. `N` can be used as a value inside, and `0` is allowed. A const parameter may be an integer, `char` or `bool` (Reference). For a length known only at run time, use a slice or a `Vec` ([Vectors](/learn/vectors/)).
+`sum` takes the length as a parameter. `N` can be used as a value inside, and `0` is allowed. A const parameter may be an integer, `char` or `bool` (Reference). For a length known only at run time, use a slice or a `Vec` ([Vectors](/learn/vectors/)).
 
 ## Your language's generics
 
@@ -144,7 +121,8 @@ Pick your language in "Coming from" at the top. Every row below is compiled in t
 | `var zero T` | `T::default()`, with `T: Default`; or return an `Option<T>` |
 | `func (s Stack[T]) Map[U any](f func(T) U) []U`, Go 1.27 and later | `impl<T> Stack<T> { fn map<U>(&self, f: impl Fn(&T) -> U) -> Vec<U> }` |
 
-- A Go constraint can list types or require methods (`fmt.Stringer`, or a `Less(T) bool` of your own). `cmp.Ordered` lists the built-in ordered types and types built on them, so `type MyInt int` qualifies. Go's `<` works only on those, so a struct needs a `Less` method; a Rust struct can implement `PartialOrd` and use `<`. A Go type meets a method constraint by having the method, a Rust type by saying `impl` ([Traits](/learn/traits/)).
+- A Go constraint can list types or require methods (`fmt.Stringer`, or a `Less(T) bool` of your own). `cmp.Ordered` lists the built-in ordered types and types built on them, so `type MyInt int` qualifies.
+- Go's `<` works only on those, so a struct needs a `Less` method; a Rust struct can implement `PartialOrd` and use `<`. A Go type meets a method constraint by having the method, a Rust type by saying `impl` ([Traits](/learn/traits/)).
 - Methods with their own type parameters need Go 1.27 ([release notes](https://go.dev/doc/go1.27); the runner printed `go1.27.3`). With `-lang=go1.26`, or `go 1.24` in `go.mod`, the last row stops with `generic method requires go1.27 or later`; before then it was a function.
 
 </ForLang>
@@ -231,11 +209,11 @@ Rust checks the body against its bounds, once, at the definition ([Reading signa
 
 ## One copy per type
 
-The compiler writes a separate copy of a generic function for each type it is used with. This is called **monomorphization**. Each copy knows its `T`: `size_of::<T>()` is a plain number in it, and `<` or `+` is the operation for that type, chosen when compiling. `type_name::<T>()` below is for diagnostics only: the standard library says its text is not specified.
+The compiler writes a separate copy of a generic function for each type it's used with. This is called **monomorphization**. Each copy knows its `T`: `size_of::<T>()` is a plain number in it, and `<` or `+` is the operation for that type, chosen when compiling. (`type_name::<T>()` below is for diagnostics only: the standard library says its text is not specified.)
 
 <Snippet file="mono.rs" />
 
-The last line compares the addresses of two instances of `largest`: different functions. The Book says the result runs as if you had written each copy by hand ([Performance of Code Using Generics](https://doc.rust-lang.org/book/ch10-01-syntax.html#performance-of-code-using-generics)). The price is more compiled code, one copy per type. This page measures no speed, binary size or compile time, and the runner builds only debug builds.
+The last line compares the addresses of two instances of `largest`: different functions. The Book says the result runs as if you had written each copy by hand ([Performance of Code Using Generics](https://doc.rust-lang.org/book/ch10-01-syntax.html#performance-of-code-using-generics)). The price is more compiled code, one copy per type. (This page measures no speed, binary size or compile time, and the runner builds only debug builds.)
 
 Because a copy knows its `T`, a generic struct stores its fields inline:
 
@@ -283,9 +261,39 @@ Each copy must know how big its `T` is, so every type parameter carries a hidden
 
 You will meet `T: ?Sized` in standard library signatures: [`ToString`](https://doc.rust-lang.org/std/string/trait.ToString.html) is implemented for every `T: Display + ?Sized`.
 
+## Traits with their own parameters
+
+A trait can take type parameters too, and one type can implement it once for each:
+
+<Snippet file="generic-trait.rs" />
+
+The type you ask for picks the impl.
+
+<ForLang only="java">
+
+Java refuses the same shape: one class cannot implement two parameterizations of one interface.
+
+<Snippet file="two-args.fail.java" />
+
+</ForLang>
+
+<ForLang only="csharp">
+
+C# allows it, as Rust does:
+
+<Snippet file="two-args.cs" />
+
+</ForLang>
+
+A parameter can have a default. [`Add`](https://doc.rust-lang.org/std/ops/trait.Add.html) is `Add<Rhs = Self>`, so `impl Add for Meters` means `Add<Meters>`, and a bare `T: Add` means `Add<T>`, which is why the gotcha can add two `T`s.
+
+<Snippet file="default-param.rs" />
+
+When a type should have only one answer, a trait uses an associated type instead, as `Add` does for `Output` and `Iterator` does for `Item` ([Traits](/learn/traits/#associated-types-and-constants)).
+
 ## What `T` is at run time, in your language
 
-In Rust each copy is for one concrete type, so no generic code is left at run time and there is no reflection on `T`: you cannot list its members or rely on its name. You can ask whether two types are the same, for `'static` types (types that hold no borrowed data), and you call `T`'s behaviour through trait functions such as `T::default()`:
+In Rust each copy is for one concrete type, so no generic code is left at run time and there's no reflection on `T`: you can't list its members or rely on its name. What you can do: ask whether two types are the same, for `'static` types (types that hold no borrowed data), and call `T`'s behaviour through trait functions such as `T::default()`:
 
 <Snippet file="type-id.rs" />
 
@@ -297,7 +305,7 @@ Go keeps type information in values: `%T` on a value of a concrete `T` prints it
 
 <Snippet file="runtime-type.go" />
 
-Go makes one copy per *GC shape*, not per type: types that look the same to the garbage collector, such as all pointers, share one, with a dictionary of type information ([design note](https://github.com/golang/proposal/blob/master/design/generics-implementation-gcshape.md)). `Id[*int]` and `Id[*string]` run the same code; `Id[int]` and `Id[int64]` do not:
+Go makes one copy per *GC shape*, not per type. Types that look the same to the garbage collector, such as all pointers, share one, with a dictionary of type information ([design note](https://github.com/golang/proposal/blob/master/design/generics-implementation-gcshape.md)). `Id[*int]` and `Id[*string]` run the same code; `Id[int]` and `Id[int64]` don't:
 
 <Snippet file="shape.go" />
 
@@ -307,7 +315,9 @@ Rust's `type_name::<T>()` is for messages; the compiler fills its text in for ea
 
 <ForLang only="java">
 
-Java **erases** the type argument: the compiler checks it, then removes it, so one body serves every `T` and "no new classes are created for parameterized types" ([Java Tutorials](https://docs.oracle.com/javase/tutorial/java/generics/erasure.html)). The price shows at run time: a `List<String>` and a `List<Integer>` are the same class, and a raw list accepts anything until a read fails:
+Java **erases** the type argument: the compiler checks it, then removes it, so one body serves every `T` and "no new classes are created for parameterized types" ([Java Tutorials](https://docs.oracle.com/javase/tutorial/java/generics/erasure.html)).
+
+The price shows at run time: a `List<String>` and a `List<Integer>` are the same class, and a raw list accepts anything until a read fails:
 
 <Snippet file="erasure.java" />
 
@@ -329,7 +339,9 @@ Kotlin erases type arguments like Java, but an `inline` function with `reified` 
 
 <Snippet file="reified.kt" />
 
-Rust has no `reified`: `Any::is::<T>()` (above) answers `value is T` for `'static` types, and trait functions cover the rest. Kotlin's read-only `List<out E>` may be seen as a list of a supertype. A mutable list may not, because someone could add the wrong kind of item through the supertype view:
+Rust has no `reified`: `Any::is::<T>()` (above) answers `value is T` for `'static` types, and trait functions cover the rest.
+
+Kotlin's read-only `List<out E>` may be seen as a list of a supertype. A mutable list may not, because someone could add the wrong kind of item through the supertype view:
 
 <Snippet file="variance.kt" />
 
@@ -343,7 +355,9 @@ C# keeps type arguments at run time. `typeof(T)` works, `List<int>` and `List<st
 
 <Snippet file="reified.cs" />
 
-The CLR also compiles separate code for each value-type argument and shares one body for reference types ([Generics in the runtime](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/generics/generics-in-the-run-time); documented, not run here), so `List<int>` stores ints inline, as Rust does. The difference is what stays: C# keeps `T` as metadata you can ask; Rust keeps only what `TypeId` shows.
+The CLR also compiles separate code for each value-type argument and shares one body for reference types ([Generics in the runtime](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/generics/generics-in-the-run-time); documented, not run here), so `List<int>` stores ints inline, as Rust does.
+
+The difference is what stays: C# keeps `T` as metadata you can ask; Rust keeps only what `TypeId` shows.
 
 </ForLang>
 
@@ -353,7 +367,9 @@ Python ignores the hints when the program runs. This runs until `>` meets an `in
 
 <Snippet file="typing.fail.py" />
 
-A type checker is a separate tool, and this site runs only the interpreter. Run outside the site, `mypy --strict` (2.4) rejects the mixed list (`Value of type variable "T" of "largest" cannot be "object"`) and the gotcha's `a + b` on an unbounded `T` (`Unsupported left operand type for + ("T")`). In Rust the compiler is the checker and always runs ([below](#generics-or-trait-objects) shows the mixed-list error).
+A type checker is a separate tool, and this site runs only the interpreter. Run outside the site, `mypy --strict` (2.4) rejects the mixed list (`Value of type variable "T" of "largest" cannot be "object"`) and the gotcha's `a + b` on an unbounded `T` (`Unsupported left operand type for + ("T")`).
+
+In Rust the compiler is the checker and always runs ([below](#generics-or-trait-objects) shows the mixed-list error).
 
 </ForLang>
 
@@ -389,7 +405,7 @@ Rust does the same. The difference is where a mistake is reported, as the concep
 
 ## When to make something generic
 
-Write the concrete version first. Make it generic when a second type needs the same code, and ask for only the bounds the body uses: every extra bound narrows who can call it, as the exercises check.
+Write the concrete version first. Make it generic when a second type needs the same code, and ask for only the bounds the body uses. Every extra bound narrows who can call it, as the exercises check.
 
 ## Generics or trait objects
 

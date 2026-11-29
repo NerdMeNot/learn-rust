@@ -1,8 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1.
+Write a struct, try `==` on it, and Rust refuses. Same for `{:?}`, `.clone()` and `.sort()`. A new struct has none of the abilities you take for granted.
 
-A **trait** is a named ability a type can have ([Traits](/learn/traits/) is the full story). A handful of standard traits sit behind everyday syntax: `==`, `{:?}`, `.clone()`, `.sort()`, `.into()`. The question is never "does my type work with `==`?" but "did I give it the trait behind `==`?" A new struct has none of them. `#[derive(...)]` asks the compiler to write the obvious version from the fields ([Structs](/learn/structs/#derive-asking-the-compiler-for-standard-behaviour) lists them); the rest you write by hand. Your language's equivalents follow the table.
+Each one is a standard **trait**, a named ability a type can have ([Traits](/learn/traits/) is the full story). So the question is never "does my type work with `==`?" but "did I give it the trait behind `==`?" `#[derive(...)]` asks the compiler to write the obvious version from the fields ([Structs](/learn/structs/#derive-asking-the-compiler-for-standard-behaviour) lists them); the rest you write by hand.
 
 ## To do this, implement that
 
@@ -27,7 +27,7 @@ A **trait** is a named ability a type can have ([Traits](/learn/traits/) is the 
 | `for x in c` and `.next()` | `IntoIterator` and `Iterator` ([Iterators](/learn/iterators/)) |
 | `?` into a `Box<dyn Error>` | `Error` ([Errors](/learn/errors/)) |
 
-`derive` fails if a field lacks the trait, and `Display` has no derive at all: there is no obvious text for a struct, so you choose it. [Printing and Formatting](/learn/formatting/#width-is-your-job) shows how a `Display` you write should handle width.
+`derive` fails if a field lacks the trait. And `Display` has no derive at all: there's no obvious text for a struct, so you choose it. [Printing and Formatting](/learn/formatting/#width-is-your-job) shows how a `Display` you write should handle width.
 
 <Snippet file="no-derive-display.fail.rs" />
 
@@ -46,7 +46,7 @@ Go gives structs `==`, map keys and `%v` when the fields allow it; Rust makes ea
 | `b := a` copies a struct | a move; `.clone()` copies; `Copy` types copy on assignment |
 | `var v Version`, a zero value | `Version::default()` |
 
-Floats are where the rows differ. `cmp.Compare` and `cmp.Ordered` accept `float64`, and `float64` is a legal map key (a NaN key goes in and is never found again). Rust's `f64` has no `Ord` and no `Hash`, and `a.cmp(&b)` on two `f64` does not compile. Go sorts NaN first; `total_cmp` puts a positive NaN last (below).
+Floats are where the rows differ. `cmp.Compare` and `cmp.Ordered` accept `float64`, and `float64` is a legal map key (a NaN key goes in and is never found again). Rust's `f64` has no `Ord` and no `Hash`, and `a.cmp(&b)` on two `f64` doesn't compile. Go sorts NaN first; `total_cmp` puts a positive NaN last (below).
 
 <Snippet file="go-eq-key.go" />
 
@@ -78,9 +78,9 @@ A `record`, `data class` or C# `record` writes the equality methods for you. In 
 
 Rust has no `hashCode()` that returns an int. `Hash::hash` returns nothing and writes the value into a hasher the map supplies ([below](#equality-order-and-hashing)).
 
-`Double.equals` treats NaN as equal to itself and `Double.compare` orders it, so a `Double` is a fine `HashMap` key. Rust's `f64` has one `==`, where NaN is not equal to itself, so no `Eq` and no `Hash` ([Maps](/learn/maps/#keys-need-hash-and-eq)); `total_cmp` is its `Double.compare`.
+`Double.equals` treats NaN as equal to itself and `Double.compare` orders it, so a `Double` is a fine `HashMap` key. Rust's `f64` has one `==`, where NaN isn't equal to itself, so no `Eq` and no `Hash` ([Maps](/learn/maps/#keys-need-hash-and-eq)); `total_cmp` is its `Double.compare`.
 
-A plain class has identity-based `equals` and `hashCode` in all three, so a lookup with an equal-looking new object finds nothing. Writing `equals` without `hashCode` does not help (C# warns with CS0659 as the build below shows; `javac` is silent). A `record` or `data class` is fine:
+A plain class has identity-based `equals` and `hashCode` in all three, so a lookup with an equal-looking new object finds nothing. Writing `equals` without `hashCode` doesn't help (C# warns with CS0659 as the build below shows; `javac` is silent). A `record` or `data class` is fine:
 
 <Snippet file="plain-key.java" />
 
@@ -130,7 +130,9 @@ A Python `list` has no hash because it can change while it is a dict key. A Rust
 | C++: a converting constructor that is not `explicit` | `From<U> for T`; Rust converts only where you write `.into()` or `T::from(x)` (a `&str` for a `String` parameter is E0308) |
 | C++: copy constructor, `operator<<`, destructor | `Clone`, `Display`, `Drop` |
 
-C++ calls it the **rule of zero** when your members copy and destroy themselves; writing a destructor pulls you into the rules of three and five (copy, move, destroy together). In Rust that is `derive(Clone)` plus fields that drop themselves. There is no move constructor to write: a move is a bitwise copy after which the old name is dead and nothing runs on it. `Clone` runs only at `.clone()`, and `Drop` and `Copy` exclude each other ([below](#clone-and-copy)), which the compiler enforces.
+C++ calls it the **rule of zero** when your members copy and destroy themselves; writing a destructor pulls you into the rules of three and five (copy, move, destroy together). In Rust that's `derive(Clone)` plus fields that drop themselves.
+
+There's no move constructor to write: a move is a bitwise copy after which the old name is dead and nothing runs on it. `Clone` runs only at `.clone()`, and `Drop` and `Copy` exclude each other ([below](#clone-and-copy)), which the compiler enforces.
 
 <ForLang only="c">
 
@@ -159,7 +161,9 @@ Which standard types already have the traits you would want?
 | `Vec<T>` | no | no | if `T` | if `T` | if `T` | yes |
 | `HashMap<K, V>` | no | no | if parts | no | no | yes |
 
-`i32`, `bool`, `char` and `&str` have all six. `Option<T>` and tuples have no `Display` and take `Copy`, `Eq`, `Ord` and `Hash` from their parts. All of them have `Debug`, `Clone` and `PartialEq` (when their parts do). A derive needs every field to have the trait, so `Vec<f64>`, `Option<f64>` and any struct with an `f64` field have no `Eq`, `Ord` or `Hash`.
+`i32`, `bool`, `char` and `&str` have all six. `Option<T>` and tuples have no `Display` and take `Copy`, `Eq`, `Ord` and `Hash` from their parts. All of them have `Debug`, `Clone` and `PartialEq` (when their parts do).
+
+Watch the `f64` row: it spreads. A derive needs every field to have the trait, so `Vec<f64>`, `Option<f64>` and any struct with an `f64` field have no `Eq`, `Ord` or `Hash`.
 
 When to derive, and when to write the `impl` yourself:
 
@@ -173,7 +177,7 @@ When to derive, and when to write the `impl` yourself:
 
 ## Printing: `Debug` and `Display`
 
-`Debug` is for you: logs, `assert_eq!` failures, a quick look. `Display` is for the people who use the program. Implementing `Display` also gives you `.to_string()`, so do not implement `ToString` yourself.
+`Debug` is for you: logs, `assert_eq!` failures, a quick look. `Display` is for the people who use the program. Implementing `Display` also gives you `.to_string()`, so don't implement `ToString` yourself.
 
 <Snippet file="display.rs" />
 
@@ -191,7 +195,10 @@ The last two lines are a trap. `write!` ignores the `>8` in `{v:>8}`: the flags 
 
 ## Equality, order and hashing
 
-`PartialEq` gives `==`. `Eq` has no methods: it is the promise that `a == a` is always true. `f64` cannot make that promise, because `NaN` is not equal to itself. `PartialOrd` gives `<` and returns an `Option<Ordering>`, with `None` for values that cannot be compared. `Ord` is the full order that `sort`, `max`, `min` and `BTreeMap` need: `a.max(b)` on a type with only `PartialOrd` is a compile error (`f64` has a `max` of its own).
+Why two traits for `==` and two for `<`? Because of `NaN`.
+
+- `PartialEq` gives `==`. `Eq` has no methods: it's the promise that `a == a` is always true. `f64` can't make that promise, because `NaN` isn't equal to itself.
+- `PartialOrd` gives `<` and returns an `Option<Ordering>`, with `None` for values that can't be compared. `Ord` is the full order that `sort`, `max`, `min` and `BTreeMap` need: `a.max(b)` on a type with only `PartialOrd` is a compile error (`f64` has a `max` of its own).
 
 A struct with an `f64` field can derive `PartialOrd` but not `Ord`, so `sort()` is refused ([Vectors](/learn/vectors/#sorting-floats) shows a plain `Vec<f64>`):
 
@@ -201,15 +208,23 @@ A struct with an `f64` field can derive `PartialOrd` but not `Ord`, so `sort()` 
 
 <Snippet file="float-total.rs" />
 
-A derived order compares fields in the order you wrote them, and enum variants by discriminant, which is declaration order unless you set the numbers. Moving a field changes the order, and nothing warns you. For another order, write `Ord` by hand: `cmp` returns an `Ordering`, and `then_with` breaks ties. `PartialOrd` just calls `cmp`.
+A derived order compares fields in the order you wrote them, and enum variants by discriminant, which is declaration order unless you set the numbers. Moving a field changes the order, and nothing warns you.
+
+For another order, write `Ord` by hand: `cmp` returns an `Ordering`, and `then_with` breaks ties. `PartialOrd` just calls `cmp`.
 
 <Snippet file="ordering.rs" />
 
-`Hash` feeds a value into a **hasher**, an object the map supplies that mixes in what it is given and produces the number. `hash` returns nothing. A derive writes every field into the hasher. When your `==` ignores a field, write `Hash` by hand and feed the hasher only what `==` looks at, or two equal values hash differently and a map misplaces them:
+`Hash` feeds a value into a **hasher**, an object the map supplies that mixes in what it's given and produces the number. `hash` returns nothing. A derive writes every field into the hasher.
+
+Here's the bug to avoid. When your `==` ignores a field, write `Hash` by hand and feed the hasher only what `==` looks at, or two equal values hash differently and a map misplaces them:
 
 <Snippet file="hash-eq.rs" />
 
-The derived version is equal and hashes differently, so the set misses the equal ticket and holds both. The docs call breaking the rule a logic error: no memory is unsafe, the answers are wrong. The set has a fixed hasher so the output is the same on every run; a normal one is randomly seeded ([Maps](/learn/maps/#where-the-randomness-comes-from)). `rustc` says nothing about a derived `Hash` beside a hand-written `PartialEq`, but `cargo clippy` denies it (`derived_hash_with_manual_eq`, run on the derived half in the image, clippy 0.1.99). It cannot see two hand-written impls that disagree. A map key needs `Eq` and `Hash` ([Maps](/learn/maps/#keys-need-hash-and-eq)); the [gotcha](#gotcha) shows the error when they are missing.
+The derived version is equal and hashes differently, so the set misses the equal ticket and holds both. The docs call breaking the rule a logic error: no memory is unsafe, the answers are just wrong. (The set has a fixed hasher so the output is the same on every run; a normal one is randomly seeded, see [Maps](/learn/maps/#where-the-randomness-comes-from).)
+
+Will a tool catch it? `rustc` says nothing about a derived `Hash` beside a hand-written `PartialEq`, but `cargo clippy` denies it (`derived_hash_with_manual_eq`, run on the derived half in the image, clippy 0.1.99). It can't see two hand-written impls that disagree.
+
+A map key needs `Eq` and `Hash` ([Maps](/learn/maps/#keys-need-hash-and-eq)); the [gotcha](#gotcha) shows the error when they're missing.
 
 ## Starting from a default
 
@@ -232,11 +247,13 @@ Implement `From` and `Into` comes with it. A parameter of type `impl Into<String
 
 <Snippet file="from-into.rs" />
 
-`.into()` does not know the target on its own, so the type must be written somewhere:
+`.into()` doesn't know the target on its own, so the type must be written somewhere:
 
 <Snippet file="into-infer.fail.rs" />
 
-Std implements `From` between numbers only when no value can be lost. Your own `From` is only a promise not to fail, so keep it lossless (`impl From<i64>` that does `n as u8` compiles, and 300 becomes 44). For the rest there is `TryFrom`, which returns a `Result`, and the `as` cast, which never fails and silently changes the value ([Types](/learn/types/) has the rules):
+Std implements `From` between numbers only when no value can be lost. Your own `From` is only a promise not to fail, so keep it lossless: an `impl From<i64>` that does `n as u8` compiles, and 300 becomes 44.
+
+For the rest there's `TryFrom`, which returns a `Result`, and the `as` cast, which never fails and silently changes the value ([Types](/learn/types/) has the rules):
 
 <Snippet file="try-from.rs" />
 
@@ -307,7 +324,7 @@ Some traits depend on each other, and the compiler cannot check some rules.
   caption="The coercion copied no text. The `&str` is a pointer and a length into the bytes the `String` owns. (The order of a `String`'s three fields is not promised.)"
 />
 
-Implement `Deref` for your own type only when it is a smart pointer ([Smart pointers](/learn/smart-pointers/#what-makes-a-pointer-smart)). The [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/predictability.html#only-smart-pointers-implement-deref-and-derefmut-c-deref) say so, because a wrapper that quietly forwards its inner type's methods surprises readers. `AsRef` is the quieter way.
+Implement `Deref` for your own type only when it's a smart pointer ([Smart pointers](/learn/smart-pointers/#what-makes-a-pointer-smart)). The [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/predictability.html#only-smart-pointers-implement-deref-and-derefmut-c-deref) say so, because a wrapper that quietly forwards its inner type's methods surprises readers. `AsRef` is the quieter way.
 
 ## `Drop`: the trait behind scope exit
 
@@ -329,7 +346,7 @@ Go's `defer` belongs to the function, not the scope. In a loop every deferred ca
 
 <ForLang only="java kotlin csharp">
 
-`Drop` is not a finalizer: it runs at a known point, the closing brace, as the output above shows. To release a file on time in these languages you ask for it, with `try`-with-resources in Java, `use` in Kotlin or `using` in C#. Ending the block closes the resources in reverse order, which is Rust's order too. A Rust value with a `Drop` needs no keyword:
+`Drop` isn't a finalizer: it runs at a known point, the closing brace, as the output above shows. To release a file on time in these languages you ask for it, with `try`-with-resources in Java, `use` in Kotlin or `using` in C#. Ending the block closes the resources in reverse order, which is Rust's order too. A Rust value with a `Drop` needs no keyword:
 
 <Snippet file="try-with-resources.java" />
 
@@ -359,11 +376,13 @@ Python's counterpart is the `with` statement and TypeScript's is `using` with `S
 
 <ForLang only="c cpp">
 
-C++ destructors are Rust's `Drop`, and locals go in the same reverse order. For members the order differs: C++ destroys them in reverse order of declaration, as `second` then `first` below, where Rust drops fields in declaration order (`log`, then `stats` above). C has no destructors; you call `free` yourself.
+C++ destructors are Rust's `Drop`, and locals go in the same reverse order. Members differ: C++ destroys them in reverse order of declaration, as `second` then `first` below, where Rust drops fields in declaration order (`log`, then `stats` above). C has no destructors; you call `free` yourself.
 
 <Snippet file="drop-order.cpp" />
 
 </ForLang>
+
+Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 
