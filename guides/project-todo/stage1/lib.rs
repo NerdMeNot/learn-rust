@@ -65,6 +65,13 @@ impl List {
         Ok(self.tasks.remove(pos))
     }
 
+    /// Deletes every finished task and says how many went.
+    pub fn clear_done(&mut self) -> usize {
+        let before = self.tasks.len();
+        self.tasks.retain(|t| !t.done);
+        before - self.tasks.len()
+    }
+
     pub fn tasks(&self) -> &[Task] {
         &self.tasks
     }
@@ -107,6 +114,20 @@ mod tests {
             "no task with id 7"
         );
         assert!(list.tasks().is_empty());
+    }
+
+    #[test]
+    fn clearing_removes_every_done_task_even_side_by_side() {
+        let mut list = List::default();
+        for text in ["one", "two", "three", "four"] {
+            list.add(text, 2).unwrap();
+        }
+        list.complete(1).unwrap();
+        list.complete(2).unwrap();
+        list.complete(4).unwrap();
+        assert_eq!(list.clear_done(), 3);
+        let ids: Vec<u32> = list.tasks().iter().map(|t| t.id).collect();
+        assert_eq!(ids, [3]);
     }
 
     #[test]

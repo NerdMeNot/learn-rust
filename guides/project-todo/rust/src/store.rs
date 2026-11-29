@@ -1,7 +1,7 @@
 //! Reading the list from a JSON file and writing it back.
 use std::ffi::OsString;
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -19,15 +19,43 @@ pub fn load(path: &Path) -> Result<List> {
         .with_context(|| format!("{} is not a valid to-do file", path.display()))
 }
 
-/// Write to `<path>.tmp`, then rename it over `path`.
+/// Write the whole list to `<path>.tmp`, flush it to the disk, then rename it over `path`.
+///
+/// A reader sees the old file or the new one, never half of one.
 pub fn save(list: &List, path: &Path) -> Result<()> {
-    let mut tmp: OsString = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let json = serde_json::to_string_pretty(list)?;
-    fs::write(&tmp, json + "\n").with_context(|| format!("could not write {}", tmp.display()))?;
+    let tmp = sibling(path, ".tmp");
+    let json = serde_json::to_string_pretty(list)? + "\n";
+    let mut file =
+        File::create(&tmp).with_context(|| format!("could not create {}", tmp.display()))?;
+    file.write_all(json.as_bytes())
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("could not write {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("could not replace {}", path.display()))?;
     Ok(())
+}
+
+/// Wait until no other `todo` holds the list, then hold it until the returned file is dropped.
+///
+/// The lock is on `<path>.lock`, not on the list itself: `save` replaces the list's file,
+/// and a lock on the old file would not stop anyone opening the new one.
+pub fn lock(path: &Path) -> Result<File> {
+    let lock_path = sibling(path, ".lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("could not open {}", lock_path.display()))?;
+    file.lock()
+        .with_context(|| format!("could not lock {}", lock_path.display()))?;
+    Ok(file)
+}
+
+/// `todo.json` with `suffix` added: `todo.json.tmp`, `todo.json.lock`.
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name: OsString = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 #[cfg(test)]
@@ -83,5 +111,19 @@ mod tests {
             message.contains("bad.json is not a valid to-do file"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_second_lock_has_to_wait_for_the_first() {
+        let dir = TempDir::new("lock");
+        let path = dir.file("todo.json");
+        let held = lock(&path).unwrap();
+        let other = File::open(dir.file("todo.json.lock")).unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(other.try_lock().is_ok());
     }
 }

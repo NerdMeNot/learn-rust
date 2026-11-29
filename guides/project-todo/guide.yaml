@@ -1,9 +1,44 @@
-# Project: a todo CLI
+# Project: a todo CLI, built one failure at a time.
 #
-# rust/     the finished crate (lib.rs + store.rs + main.rs + tests/cli.rs)
-# stage1/   lib.rs as it is after step 1 (the same file without `mod store;`), swapped in for that session
+# v0/       the ten-minute version: one main.rs, unwrap everywhere (its own crate)
+# rust/     the finished crate (lib.rs + store.rs + main.rs + tests/cli.rs), and the two
+#           scripts the page runs (kill-mid-save.sh, fifty-at-once.sh) and examples/big-list.rs
+# stage1/   lib.rs after step 1 (no `mod store;`), and two wrong versions of clear_done
+# stage2/   lib.rs and store.rs after step 2: save writes straight over the file
+# stage3/   main.rs after step 3: println!, and main returns anyhow::Result
+# stage4/   main.rs after the broken-pipe fix (no lock yet)
+# stage5/   store.rs after the kill -9 fix: write a temp file, sync, rename (no lock yet)
+# compare/  the Python version of the obvious clear_done
+#
+# Each session copies rust/ and swaps in the stage files it names, so it runs the program
+# as it was at that point of the page.
 name: todo
 sessions:
+  # The ten-minute version, run for the first time: there is no todo.json yet.
+  naive:
+    dir: v0
+    steps:
+      - cmd: |-
+          cargo run -- list 2>&1 | sed -E 's/\([0-9]+\) panicked/(N) panicked/'; exit ${PIPESTATUS[0]}
+        show: '$ cargo run -- list    # thread id masked'
+        expect: fail
+      - cmd: |-
+          cargo run -q -- list 2> /dev/null; echo "exit status $?"
+  # The "fix" for that panic, and what it does to a file with one stray comma in it.
+  naive-default:
+    dir: v0
+    steps:
+      - cmd: sed -i '16,17s/\.unwrap()/.unwrap_or_default()/' src/main.rs && sed -n '16,17p' src/main.rs
+        show: "$ sed -i '16,17s/\\.unwrap()/.unwrap_or_default()/' src/main.rs && sed -n '16,17p' src/main.rs    # the read and the parse"
+      - cmd: cargo run -q -- add "renew passport"
+      - cmd: cargo run -q -- add "call the bank"
+      - cmd: cargo run -q -- add "book flights"
+      - cmd: |-
+          sed -i '0,/"done": false/s//"done": false,/' todo.json && head -n 7 todo.json
+        show: "$ sed -i '0,/\"done\": false/s//\"done\": false,/' todo.json && head -n 7 todo.json    # a hand edit leaves a stray comma"
+      - cmd: cargo run -q -- add "pack"; echo "exit status $?"
+      - cmd: cat todo.json
+
   # Step 1: the model alone, tested without a file or a command line.
   model:
     dir: rust
@@ -13,9 +48,38 @@ sessions:
       - cmd: cargo test --lib -- --test-threads=1 2>&1 | grep -E '^(     Running|   Doc-tests)|^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/; s/-[0-9a-f]{16}\)/-HASH)/'
         show: '$ cargo test --lib    # timings replaced by X.XXs, build hash by HASH'
         raw: true
-  # Step 2: storage added; all unit tests.
+  # The obvious clear_done: remove while iterating. The borrow checker refuses it.
+  clear-loop:
+    dir: rust
+    overlay:
+      src/lib.rs: stage1/clear-loop.rs
+    steps:
+      - cmd: cargo test --lib
+        expect: fail
+  # The same loop in Python runs, and keeps a finished task.
+  clear-python:
+    dir: compare
+    steps:
+      - cmd: python3 clear.py
+  # Indexes get past the borrow checker. The unit test finds what they do.
+  clear-index:
+    dir: rust
+    overlay:
+      src/lib.rs: stage1/clear-index.rs
+    steps:
+      - cmd: sed -n '/pub fn clear_done/,/^    }/p' src/lib.rs
+      - cmd: |-
+          cargo test --lib clearing > out.txt 2>&1; status=$?; grep -E "^test |panicked|index out of bounds|test result" out.txt | sed -E "s/finished in [0-9.]+s/finished in X.XXs/; s/\([0-9]+\) panicked/(N) panicked/"; exit $status
+        show: '$ cargo test --lib clearing    # the lines about the result; timing and thread id masked'
+        expect: fail
+
+  # Step 2: storage added; all unit tests. save writes straight over the file.
   store:
     dir: rust
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage3/main.rs
     steps:
       - cmd: cargo test --lib -- --test-threads=1 2>&1 | grep -E '^(     Running|   Doc-tests)|^test |test result' | sed -E 's/finished in [0-9.]+s/finished in X.XXs/; s/-[0-9a-f]{16}\)/-HASH)/'
         show: '$ cargo test --lib    # timings replaced by X.XXs, build hash by HASH'
@@ -23,6 +87,10 @@ sessions:
   # Step 3: the command line, used for real. Each step is a new process reading the file the last one wrote.
   run:
     dir: rust
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage3/main.rs
     steps:
       - cmd: cargo run -- list
       - cmd: cargo run -- add "write the page" -p 1
@@ -32,11 +100,17 @@ sessions:
       - cmd: cargo run -- list --open
       - cmd: cargo run -- list --file todo.json
       - cmd: cat todo.json
+      - cmd: cargo run -- clear
+      - cmd: cargo run -- list
       - cmd: cargo run -- --help
       - cmd: cargo run -- add --help
   # Step 4: things that go wrong, and what the user sees.
   errors:
     dir: rust
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage3/main.rs
     steps:
       - cmd: cargo run -- done 9
         expect: fail
@@ -47,6 +121,115 @@ sessions:
         expect: fail
       - cmd: cargo run -- add
         expect: fail
+  # The exit statuses, the way a script sees them.
+  exit-codes:
+    dir: rust
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage3/main.rs
+    steps:
+      - cmd: |-
+          cargo run -q -- list > /dev/null; echo "list: $?"
+      - cmd: |-
+          cargo run -q -- done 9 2> /dev/null; echo "done 9: $?"
+      - cmd: |-
+          cargo run -q -- add 2> /dev/null; echo "add with no text: $?"
+      - cmd: cargo run -q -- done 9 2> /dev/null || echo "todo failed, so the script stops here"
+  # A reader that stops early: println! panics on the closed pipe.
+  pipe-panic:
+    dir: rust
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage3/main.rs
+    steps:
+      - cmd: cargo run -q --example big-list -- 20000
+      - cmd: |-
+          { cargo run -q -- list | head -n 1; echo "exit statuses: ${PIPESTATUS[*]}"; } 2>&1 | sed -E 's/\([0-9]+\) panicked/(N) panicked/'
+        show: '$ cargo run -q -- list | head -n 1; echo "exit statuses: ${PIPESTATUS[*]}"    # thread id masked'
+      - cmd: |-
+          set -o pipefail; cargo run -q -- list 2> /dev/null | head -n 1 > /dev/null && echo "the script goes on" || echo "with pipefail, the script stops here"
+  # The same, after main writes with writeln! and treats a closed pipe as the end.
+  pipe-fixed:
+    dir: rust
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage4/main.rs
+    steps:
+      - cmd: cargo run -q --example big-list -- 20000
+      - cmd: |-
+          cargo run -q -- list | head -n 1; echo "exit statuses: ${PIPESTATUS[*]}"
+
+  # kill -9 in the middle of a save that writes straight over todo.json.
+  torn:
+    dir: rust
+    local_target: true
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage2/store.rs
+      src/main.rs: stage4/main.rs
+    steps:
+      - cmd: cargo build -q && cargo run -q --example big-list
+        show: '$ cargo build && cargo run --example big-list'
+      - cmd: cargo run -q -- list | tail -n 1
+      - cmd: bash kill-mid-save.sh todo.json
+      - cmd: wc -c todo.json
+        varies: true
+      - cmd: tail -c 120 todo.json; echo
+        show: '$ tail -c 120 todo.json'
+        varies: true
+      - cmd: cargo run -q -- list
+        expect: fail
+        varies: true
+  # The same kill, after save writes todo.json.tmp and renames it.
+  renamed:
+    dir: rust
+    local_target: true
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage5/store.rs
+      src/main.rs: stage4/main.rs
+    steps:
+      - cmd: cargo build -q && cargo run -q --example big-list
+        show: '$ cargo build && cargo run --example big-list'
+      - cmd: bash kill-mid-save.sh todo.json.tmp
+      - cmd: wc -c todo.json todo.json.tmp
+        varies: true
+      - cmd: cargo run -q -- list | tail -n 1
+      - cmd: cargo run -q -- add "one more thing"
+      - cmd: ls todo.json*
+  # Fifty processes at once, before the lock.
+  race:
+    dir: rust
+    local_target: true
+    overlay:
+      src/lib.rs: stage2/lib.rs
+      src/store.rs: stage5/store.rs
+      src/main.rs: stage4/main.rs
+    steps:
+      - cmd: cargo build -q
+        show: '$ cargo build'
+      - cmd: bash fifty-at-once.sh
+        varies: true
+      - cmd: cat todo.json
+        varies: true
+  # Fifty at once with the lock; then a kill -9 while the lock is held.
+  locked:
+    dir: rust
+    local_target: true
+    steps:
+      - cmd: cargo build -q
+        show: '$ cargo build'
+      - cmd: bash fifty-at-once.sh
+      - cmd: |-
+          echo "different ids: $(target/debug/todo list | awk '{print $3}' | sort -u | wc -l)"
+      - cmd: rm todo.json && cargo run -q --example big-list
+        show: '$ rm todo.json && cargo run --example big-list'
+      - cmd: bash kill-mid-save.sh todo.json.tmp
+      - cmd: timeout 60 target/debug/todo add "after the kill"; echo "exit status $?"
+
   # Step 5: the integration tests run the real binary.
   test:
     dir: rust
@@ -58,6 +241,17 @@ sessions:
       - cmd: |-
           for i in 1 2 3 4 5; do cargo test --test cli 2>&1 | grep -oE 'test result: [a-zA-Z]+\. [0-9]+ passed; [0-9]+ failed'; done
         show: '$ for i in 1 2 3 4 5; do cargo test --test cli; done    # default thread count; only the result lines'
+  # The CLI tests against the program without its lock.
+  unlocked-test:
+    dir: rust
+    overlay:
+      src/main.rs: stage4/main.rs
+    steps:
+      - cmd: |-
+          cargo test --test cli fifty > out.txt 2>&1; status=$?; grep -E "^test |panicked|assertion|left:|right:|test result" out.txt | sed -E "s/finished in [0-9.]+s/finished in X.XXs/; s/\([0-9]+\) panicked/(N) panicked/"; exit $status
+        show: '$ cargo test --test cli fifty    # main.rs from before the lock; the lines about the result, timing and thread id masked'
+        expect: fail
+        varies: true
   # A bug in main.rs that the unit tests cannot see: `done` forgets to save.
   break:
     dir: rust

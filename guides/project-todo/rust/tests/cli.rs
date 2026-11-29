@@ -1,7 +1,8 @@
 //! Tests that run the real `todo` binary, the way a user does.
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// A private folder for one test's list file, removed when the test ends.
 struct Sandbox {
@@ -108,4 +109,66 @@ fn a_usage_error_exits_with_2() {
     let out = sb.todo(&["add"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("Usage:"));
+}
+
+#[test]
+fn clear_deletes_only_finished_tasks() {
+    let sb = Sandbox::new("clear");
+    for text in ["one", "two", "three"] {
+        sb.todo(&["add", text]);
+    }
+    sb.todo(&["done", "1"]);
+    sb.todo(&["done", "2"]);
+    assert_eq!(stdout(&sb.todo(&["clear"])), "cleared 2 finished tasks\n");
+    assert_eq!(stdout(&sb.todo(&["list"])), "[ ]  3  p2  three\n");
+}
+
+#[test]
+fn fifty_adds_at_once_keep_every_task() {
+    let sb = Sandbox::new("at-once");
+    let children: Vec<_> = (1..=50)
+        .map(|i| {
+            Command::new(env!("CARGO_BIN_EXE_todo"))
+                .arg("--file")
+                .arg(sb.file())
+                .args(["add", &format!("task {i}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the binary starts")
+        })
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    let listed = stdout(&sb.todo(&["list"]));
+    let mut ids: Vec<&str> = listed.lines().map(|l| &l[4..6]).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(listed.lines().count(), 50);
+    assert_eq!(ids.len(), 50, "every task has its own id");
+}
+
+#[test]
+fn a_reader_that_stops_early_is_not_an_error() {
+    let sb = Sandbox::new("pipe");
+    let tasks: Vec<String> = (1..=20000)
+        .map(|i| format!(r#"{{"id":{i},"text":"task {i}","priority":2,"done":false}}"#))
+        .collect();
+    let json = format!(r#"{{"next_id":20000,"tasks":[{}]}}"#, tasks.join(","));
+    fs::write(sb.file(), json).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_todo"))
+        .arg("--file")
+        .arg(sb.file())
+        .arg("list")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    let mut first = [0u8; 10];
+    child.stdout.take().unwrap().read_exact(&mut first).unwrap();
+    // The read end is closed here, with most of the list still to come.
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
 }
