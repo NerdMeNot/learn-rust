@@ -5,7 +5,9 @@ description: "Rust for Go developers: what carries over, ten Go habits the Rust 
 
 import { Files, Remember, Session } from '../../../components/guide'
 
-You know Go. This page lists what you can keep, ten habits that will meet a compiler error, and where each is taught. Both languages ran in one image (Go 1.27.3, Rust 1.99.1, Linux ARM64), and all output and compiler messages are what the runs printed.
+Coming from Go, you'll feel at home faster than you expect: errors are values, there are no classes, and one tool does the chores. Then you write `for _, p := range people`, or reach for `nil`, or let two goroutines bump one counter, and the compiler says no.
+
+This page is those ten moments. Each one is a Go program next to the Rust that replaces it, plus the compiler error you'd hit on the way. All of it ran in one image (Go 1.27.3, Rust 1.99.1, Linux ARM64), and every output is what the runs printed.
 
 <Remember>Go trusts you with sharing and changing, and leaves the rest to `go vet`, the race detector and tests. Rust asks who owns a value, who may read it and who may change it, and refuses the program when the answer is unclear.</Remember>
 
@@ -19,18 +21,18 @@ You know Go. This page lists what you can keep, ten habits that will meet a comp
 
 ## Ten habits to unlearn
 
-Each habit shows a Go program, the Rust that replaces it, and the compiler's message where Rust refuses.
-
 ### 1. `range` hands you a copy
 
-In Go, `p` in `for _, p := range people` is a copy, so `p.Age++` changes the copy (the first line below shows the ages unchanged); you fix it by indexing. In Rust the loop says what you get: `&people` lends each element read-only, `&mut people` lends it for changing, and plain `people` moves the elements out.
+In Go, `p` in `for _, p := range people` is a copy, so `p.Age++` changes the copy. The first line below shows the ages unchanged, and you fix it by indexing.
+
+In Rust the loop says what you get: `&people` lends each element read-only, `&mut people` lends it for changing, and plain `people` moves the elements out.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h01/main.go"]} run="h01-go" lang="go" />
 <Files guide="for-go" dir="lab" files={["rust/src/bin/h01.rs"]} run="h01-rs" />
 </div>
 
-The loop a Go programmer writes first, `for p in &people` with `p.age += 1`, is refused: a `&` reference cannot write.
+The loop you'd write first, `for p in &people` with `p.age += 1`, is refused: a `&` reference can't write.
 
 <Session guide="for-go" run="h01-fail" />
 
@@ -45,7 +47,7 @@ Taught in [Looping over collections](/learn/for-collections/#three-forms-of-the-
 
 ### 2. `nil` is a value you can forget to check
 
-Go compiled `u.Name` on a `nil` `*User` and crashed at run time. In Rust, references and `Box` cannot be null: "maybe no user" is the type `Option<User>`, and the field is out of reach until you match.
+Go compiled `u.Name` on a `nil` `*User` and crashed at run time. In Rust, references and `Box` can't be null: "maybe no user" is the type `Option<User>`, and the field is out of reach until you match.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h02/main.go"]} run="h02-go" lang="go" />
@@ -63,11 +65,13 @@ Reading `u.name` straight off the `Option` is the same mistake; the build stops 
 
 </details>
 
-`unwrap()` is there when you want a crash, but you write it (task 1 below). Taught in [Option](/learn/option/#you-cant-use-an-option-as-the-value).
+`unwrap()` is there when you want a crash, but you have to write it (task 1 below). Taught in [Option](/learn/option/#you-cant-use-an-option-as-the-value).
 
 ### 3. `if err != nil` becomes a type, and `_` gets louder
 
-`n, _ := strconv.Atoi("abc")` throws the error away: `n` is 0 and the program printed 1. In Rust, `parse` returns a `Result<i32, ParseIntError>`, which does not compile where an `i32` is wanted. `?` is close to a one-character `if err != nil { return err }`, and it converts the error type if needed.
+`n, _ := strconv.Atoi("abc")` throws the error away: `n` is 0 and the program printed 1. In Rust, `parse` returns a `Result<i32, ParseIntError>`, which won't compile where an `i32` is wanted.
+
+The good news: `?` is close to a one-character `if err != nil { return err }`, and it converts the error type if needed.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h03/main.go"]} run="h03-go" lang="go" />
@@ -87,7 +91,7 @@ Taught in [Errors and Result](/learn/errors/#-pass-the-error-up), which also sho
 
 ### 4. A type fits an interface by having the methods
 
-In Go, `Robot` has a `Speak` method, so it is a `Speaker`. In Rust only `impl Speaker for Robot` makes it one; a method with the same name outside that block does not count.
+In Go, `Robot` has a `Speak` method, so it's a `Speaker`. In Rust only `impl Speaker for Robot` makes it one; a method with the same name outside that block doesn't count.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h04/main.go"]} run="h04-go" lang="go" />
@@ -103,11 +107,11 @@ In Go, `Robot` has a `Speak` method, so it is a `Speaker`. In Rust only `impl Sp
 
 </details>
 
-The `impl` costs a line. In return you can implement your own trait for a type you did not write, `i32` included, which Go does not allow. Rust refuses someone else's trait on someone else's type (the orphan rule). Both are in [Traits](/learn/traits/#traits-for-types-you-did-not-write).
+The `impl` costs a line. In return you can implement your own trait for a type you didn't write, `i32` included, which Go doesn't allow. Rust refuses someone else's trait on someone else's type (the orphan rule). Both are in [Traits](/learn/traits/#traits-for-types-you-did-not-write).
 
 ### 5. Slices share an array; a `Vec` owns its items
 
-In Go, `b := a[:2]` is a window onto `a`'s array, and `append(b, 99)` found room there and overwrote `a[2]`. In Rust a slice borrows from the `Vec`, which cannot grow while the borrow is alive. For an independent list you write `to_vec()`.
+In Go, `b := a[:2]` is a window onto `a`'s array, and `append(b, 99)` found room there and quietly overwrote `a[2]`. In Rust a slice borrows from the `Vec`, which can't grow while the borrow is alive. For an independent list you write `to_vec()`.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h05/main.go"]} run="h05-go" lang="go" />
@@ -127,7 +131,7 @@ Taught in [Vectors](/learn/vectors/#changing-a-list-you-are-reading) and [Borrow
 
 ### 6. Fields have no automatic zero value
 
-`User{Name: "ana"}` in Go fills the other fields with zeros, and Go code often relies on that zero value. In Rust, leaving a field out does not build. `..Default::default()` asks for the zeros, for a type that implements `Default`.
+`User{Name: "ana"}` in Go fills the other fields with zeros, and Go code often relies on that zero value. In Rust, leaving a field out doesn't build. `..Default::default()` asks for the zeros, for a type that implements `Default`.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h06/main.go"]} run="h06-go" lang="go" />
@@ -163,7 +167,7 @@ Go promoted `Name` and `Describe` from `Animal` to `Dog`. In Rust `Dog` holds an
 
 </details>
 
-Forwarding is more typing, and that is the cost. Both messages name the field.
+Forwarding is more typing; that's the cost. Both messages name the field.
 
 ### 8. `defer` runs at the end of the function; `Drop` runs at the end of the scope
 
@@ -178,7 +182,9 @@ Taught in [Common traits](/learn/common-traits/#drop-the-trait-behind-scope-exit
 
 ### 9. Goroutines can share whatever they can reach
 
-Two goroutines added to one `count`. Go compiled it, and `count++` is a read, an add and a write, so updates were lost: the first step below printed a total under 2,000,000 (it changes from run to run), and the second shows the race detector's first line. In Rust, two closures that both change `count` do not build; the fix is to put the data inside a lock, which is a type.
+Two goroutines added to one `count`. Go compiled it, but `count++` is a read, an add and a write, so updates were lost. The first step below printed a total under 2,000,000 (it changes from run to run); the second shows the race detector's first line.
+
+In Rust, two closures that both change `count` don't build. The fix is to put the data inside a lock, and the lock is a type.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h09/main.go"]} run="h09-go" lang="go" />
@@ -198,7 +204,9 @@ Two goroutines added to one `count`. Go compiled it, and `count++` is a read, an
 
 ### 10. Go has one `string`; Rust has two, and neither is indexed by byte
 
-A Go `string` is bytes: `len(s)` counts them, `s[1]` is one of them, and `s[:2]` cut the `é` in half without a word (`"h\xc3"` is not valid UTF-8). Rust has `String` (owns the text) and `&str` (borrows it). `s[1]` does not compile. `&s[..2]` does compile, and panics at run time when 2 falls inside a character; `get` is the form that returns an `Option`, so that cut is `None`.
+A Go `string` is bytes: `len(s)` counts them, `s[1]` is one of them, and `s[:2]` cut the `é` in half without a word (`"h\xc3"` is not valid UTF-8).
+
+Rust has `String` (owns the text) and `&str` (borrows it). `s[1]` doesn't compile. `&s[..2]` does compile, and panics at run time when 2 falls inside a character. `get` is the form that returns an `Option`, so that cut is `None`.
 
 <div class="lr-compare">
 <Files guide="for-go" dir="lab" files={["go/h10/main.go"]} run="h10-go" lang="go" />
@@ -207,7 +215,7 @@ A Go `string` is bytes: `len(s)` counts them, `s[1]` is one of them, and `s[:2]`
 
 <Session guide="for-go" run="h10-fail" />
 
-The slicing form a Go programmer types next builds, and stops the program:
+The slicing form you'd type next builds, then stops the program:
 
 <Session guide="for-go" run="h10-slice" />
 
@@ -224,7 +232,7 @@ Smaller changes: a capital letter exports a Go name and `pub` does it in Rust ([
 
 ## Idiom by idiom
 
-The two programs behind this table print the same 20 lines, which the last run below checks with `diff`.
+Your everyday Go lines, in Rust. Two programs print the same 20 lines from these rows, and the last run in the box below checks that with `diff`.
 
 | You write in Go | In Rust | Read |
 | --- | --- | --- |
@@ -307,9 +315,7 @@ The two programs behind this table print the same 20 lines, which the last run b
 
 ## What you will miss
 
-Each point is backed by a run, a source or a lesson:
-
-- **Cross-compiling with two variables.** Go built a Windows executable here with `GOOS=windows`. The image's Rust had one target, and asking for Windows failed. The [rustup book](https://rust-lang.github.io/rustup/cross-compilation.html) says `rustup target add` installs the standard library for a target and that you usually need a linker too. These steps need the network and were not run.
+- **Cross-compiling with two variables.** Go built a Windows executable here with `GOOS=windows`. The image's Rust had one target, and asking for Windows failed (runs below). The [rustup book](https://rust-lang.github.io/rustup/cross-compilation.html) says `rustup target add` installs the standard library for a target and that you usually need a linker too. These steps need the network and were not run.
 - **JSON in the standard library.** Go marshals a struct with `encoding/json` (below). Rust's `std` has no JSON; the usual answer is `serde` ([Serde](/build/serde/), [A map of crates](/build/crates-map/)).
 - **Pointers that go anywhere.** Go keeps what is reachable alive. Rust's answers for graphs and parent links (indices, `Rc`, `Weak`) are in [Working with the borrow checker](/learn/borrow-checker/) and [Smart pointers](/learn/smart-pointers/).
 - **`select`.** Channels in `std` have none ([Channels](/learn/channels/)).
@@ -325,7 +331,7 @@ This page says nothing about compile times: they were not measured.
 
 ## Try it yourself
 
-Each task edits a program above; the sessions below ran in the image.
+Each task edits a program above; the sessions below show what you should see.
 
 1. In habit 2, replace the `match` with `find(2).unwrap()`. It builds, then panics with ``called `Option::unwrap()` on a `None` value``: Go's nil crash again, but you wrote the word that allows it.
 2. In habit 8, change `let _g = Guard(i);` to `let _ = Guard(i);`. Each `dropped` line now comes before its `loop` line: `_` does not bind the value, so nothing keeps it alive ([Patterns](/learn/patterns/)).

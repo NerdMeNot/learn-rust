@@ -5,7 +5,9 @@ description: "Call Rust from Python with PyO3 and maturin: build a module with a
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-Python can import a compiled Rust library like a Python file. This page builds one, `wordstats`, with [PyO3](https://pyo3.rs/v0.30.1/) (the Rust side) and [maturin](https://www.maturin.rs/) (the build tool), and calls it from Python. It ran with PyO3 0.30.1 and maturin 1.15.0 in the image behind this site:
+You can write the hot loop in Rust and `import` it from Python like any other module. [PyO3](https://pyo3.rs/v0.30.1/) handles the Rust side and [maturin](https://www.maturin.rs/) builds the file Python imports.
+
+This page builds one, `wordstats`, and calls it from Python. You'll see what crosses cleanly (ints, strings, dicts), what turns into an exception, why a Rust panic slips past `except Exception`, and how to let other Python threads run while Rust works. It ran with PyO3 0.30.1 and maturin 1.15.0 in the image behind this site:
 
 <Session guide="interop-python" run="versions" />
 
@@ -54,15 +56,20 @@ A plain `cargo build` stops at the link step in this image. `PYO3_BUILD_EXTENSIO
 
 <Session guide="interop-python" run="build" only={[6]} />
 
-The first five failures happen while PyO3 converts an argument, before the body of the function runs. A number too big for `i64` is an `OverflowError`, and a `str` where an `int` belongs is a `TypeError`. A `str` is refused as a `Vec` although it is iterable. A lone surrogate such as `"\ud800"` is a valid Python string but not valid UTF-8, so it cannot become a `&str`.
+The first five failures happen while PyO3 converts an argument, before the body of the function runs:
+
+- A number too big for `i64` is an `OverflowError`.
+- A `str` where an `int` belongs is a `TypeError`.
+- A `str` is refused as a `Vec`, although it's iterable.
+- A lone surrogate such as `"\ud800"` is a valid Python string but not valid UTF-8, so it can't become a `&str`.
 
 For your own failures, return a `PyResult`. `parse_pair` builds a `ValueError` itself for `'34'`. For `'3,x'` the `?` converted a `ParseIntError`: PyO3 accepts any error type with `From<E> for PyErr`, and that one has it ([PyO3: error handling](https://pyo3.rs/v0.30.1/function/error-handling.html); [Errors](/learn/errors/#when-the-error-types-differ) covers `From` and `?` in plain Rust).
 
-A panic is a different case. `explode` calls `unwrap` on a failed parse:
+A panic is a different story. `explode` calls `unwrap` on a failed parse:
 
 <Session guide="interop-python" run="build" only={[7]} />
 
-Rust's panic hook printed the message, and Python received a `PanicException`. It derives from `BaseException`, so `except Exception` did not catch it; the [PyO3 docs](https://docs.rs/pyo3/0.30.1/pyo3/panic/struct.PanicException.html) say this is "so that it will typically propagate all the way through the stack and cause the Python interpreter to exit". See [Errors](/learn/errors/#panics-when-the-thread-stops) for panics.
+Rust's panic hook printed the message, and Python received a `PanicException`. It derives from `BaseException`, so `except Exception` didn't catch it; the [PyO3 docs](https://docs.rs/pyo3/0.30.1/pyo3/panic/struct.PanicException.html) say this is "so that it will typically propagate all the way through the stack and cause the Python interpreter to exit". See [Errors](/learn/errors/#panics-when-the-thread-stops) for panics.
 
 ## A Rust struct as a Python class
 
@@ -72,11 +79,11 @@ Rust's panic hook printed the message, and Python received a `PanicException`. I
 
 <Session guide="interop-python" run="build" only={[8]} />
 
-`distinct` has a getter and no setter, so assigning to it is an `AttributeError`. The `RuntimeError` is the interesting line. `c.merge(c)` passes the same object as `&mut self` and as the `other` argument, which Rust's borrowing rules forbid. The compiler cannot see that call, so PyO3 checks the rule at run time, in a way its [guide](https://pyo3.rs/v0.30.1/class.html) calls "very similar to `std::cell::RefCell<T>`" ([`RefCell`](/learn/smart-pointers/#cell-and-refcell-change-it-through-a-shared-reference)). The same page says a `#[pyclass]` type must be `Send` and `Sync` ([Send and Sync](/learn/send-sync/)).
+`distinct` has a getter and no setter, so assigning to it is an `AttributeError`. The `RuntimeError` is the interesting line. `c.merge(c)` passes the same object as `&mut self` and as the `other` argument, which Rust's borrowing rules forbid. The compiler can't see that call, so PyO3 checks the rule at run time, in a way its [guide](https://pyo3.rs/v0.30.1/class.html) calls "very similar to `std::cell::RefCell<T>`" ([`RefCell`](/learn/smart-pointers/#cell-and-refcell-change-it-through-a-shared-reference)). The same page says a `#[pyclass]` type must be `Send` and `Sync` ([Send and Sync](/learn/send-sync/)).
 
 ## Letting other Python threads run
 
-The PyO3 guide says CPython "was limited by the global interpreter lock (GIL), which only allowed a single thread to drive the Python interpreter at a time" ([PyO3: parallelism](https://pyo3.rs/v0.30.1/parallelism.html)). While your Rust function runs, it holds that lock, and no other Python thread runs. `Python::detach` releases the lock for the length of a closure. Before 0.26.0 it was `allow_threads`, so older tutorials use the old name ([migration guide](https://pyo3.rs/v0.30.1/migration.html)).
+While your Rust function runs, it holds the GIL, and no other Python thread runs. The PyO3 guide says CPython "was limited by the global interpreter lock (GIL), which only allowed a single thread to drive the Python interpreter at a time" ([PyO3: parallelism](https://pyo3.rs/v0.30.1/parallelism.html)). `Python::detach` releases the lock for the length of a closure. Before 0.26.0 it was `allow_threads`, so older tutorials use the old name ([migration guide](https://pyo3.rs/v0.30.1/migration.html)).
 
 The two `wait_*` functions at the end of `lib.rs` wait for a flag with a timeout, and differ only in `py.detach`. The script gives them 1,000 ms. A helper thread sets the flag after 0.1 seconds, and needs the lock to do so:
 
@@ -84,9 +91,9 @@ The two `wait_*` functions at the end of `lib.rs` wait for a flag with a timeout
 
 <Session guide="interop-python" run="build" only={[9]} />
 
-With the lock held, the helper could not run, so the wait timed out and returned `False`. With `detach`, the helper ran in the meantime and the wait returned `True`. The result shows who could run, not how long anything took (it assumes an idle machine). The `versions` session above shows that this CPython has the GIL; I did not run a free-threaded build.
+With the lock held, the helper couldn't run, so the wait timed out and returned `False`. With `detach`, the helper ran in the meantime and the wait returned `True`. The result shows who could run, not how long anything took (it assumes an idle machine). The `versions` session above shows that this CPython has the GIL; no free-threaded build was run.
 
-What may go into the closure is limited. A `Bound<PyList>` carries a `Python` token, which on this build stands for holding the lock, so it cannot cross:
+What may go into the closure is limited. A `Bound<PyList>` carries a `Python` token, which on this build stands for holding the lock, so it can't cross:
 
 <Session guide="interop-python" run="detach-error" />
 
@@ -125,9 +132,15 @@ A second route skips PyO3: export a plain C function and let Python call it:
 | `cffi`, ABI mode | You write a `cdef` string in Python | Yes, installed with pip |
 | `cffi`, API mode, and Cython | A C compiler builds a module against Python's headers | Not run |
 
-The `ctypes` docs say "their value is masked to fit into the C type" and, without `argtypes`, "the number of arguments is not checked". So `2**40` was cut to 32 bits and the answer was `1`; once the signature was declared, it was right. The `cffi` run printed the full `1099511627777`, and rejected `2**63` with an `OverflowError`, since it checks values against the declared `int64_t`. The `cffi` docs say ABI mode "will crash if you call some function or access some fields of a structure that was slightly misdeclared in the cdef()". Its API mode and [Cython](https://cython.readthedocs.io/en/latest/src/quickstart/build.html) go through a C compiler, which needs `Python.h`, and the image has none.
+The `ctypes` docs say "their value is masked to fit into the C type" and, without `argtypes`, "the number of arguments is not checked". So `2**40` was cut to 32 bits and the answer was `1`; once the signature was declared, it was right.
 
-With `ctypes` or `cffi` you describe the Rust function again in Python, and nothing checks that description against the Rust code (`ctypes` without `argtypes` cut `2**40` above). With PyO3 the signature is Rust code and the macro writes the conversions. The C-ABI route has upsides: the `cabi` crate built with plain `cargo build`, and its library does not name a Python version, while the PyO3 wheel is tagged `cp313` and the [PyO3 guide](https://pyo3.rs/v0.30.1/building-and-distribution.html) says modules by default "can only be used with the same Python version they were compiled against". ABI means application binary interface, the binary-level contract between compiled code. The same question for other targets has its own page: [Node](/interop/node/), [C and C++](/interop/c-cpp/) and [WebAssembly](/interop/wasm/).
+The `cffi` run printed the full `1099511627777`, and rejected `2**63` with an `OverflowError`, since it checks values against the declared `int64_t`. The `cffi` docs say ABI mode "will crash if you call some function or access some fields of a structure that was slightly misdeclared in the cdef()". Its API mode and [Cython](https://cython.readthedocs.io/en/latest/src/quickstart/build.html) go through a C compiler, which needs `Python.h`, and the image has none.
+
+So which route? With `ctypes` or `cffi` you describe the Rust function again in Python, and nothing checks that description against the Rust code (`ctypes` without `argtypes` cut `2**40` above). With PyO3 the signature is Rust code and the macro writes the conversions.
+
+The C-ABI route has upsides too: the `cabi` crate built with plain `cargo build`, and its library doesn't name a Python version. The PyO3 wheel is tagged `cp313`, and the [PyO3 guide](https://pyo3.rs/v0.30.1/building-and-distribution.html) says modules by default "can only be used with the same Python version they were compiled against". (ABI means application binary interface, the binary-level contract between compiled code.)
+
+The same question for other targets has its own page: [Node](/interop/node/), [C and C++](/interop/c-cpp/) and [WebAssembly](/interop/wasm/).
 
 ## Try it yourself
 

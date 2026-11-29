@@ -5,11 +5,13 @@ description: "Rust for Kotlin developers: nullable types, sealed classes and val
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-Kotlin and Rust share much syntax: `fun` and `fn`, `name: Type`, `when` and `match`, `T?` and `Option<T>`. What differs is not the syntax. On the JVM the garbage collector frees an object when nothing refers to it, so a variable that holds an object is a way to reach a shared object. In Rust each value has one owner, and the compiler checks who may read or change it.
+Rust will look friendly from Kotlin: `fun` is `fn`, `name: Type` is the same, `when` is `match`, `T?` is `Option<T>`. The syntax isn't where you'll trip.
+
+You'll trip on the JVM habits underneath it. There, the garbage collector frees an object when nothing refers to it, so a variable is one way to reach a shared object. In Rust each value has one owner, and the compiler checks who may read or change it. The ten habits below are where that bites, each with a Kotlin program and its Rust counterpart, run side by side.
 
 <Remember>The Kotlin you know already checks absence and covers every case of a sealed class. Unlearn the rest of the JVM's assumptions: assignment shares an object, a `List` is a view someone else can change, and a coroutine starts by default.</Remember>
 
-The programs below were run in the image behind this page: Kotlin with `kotlinc` 2.4.21 on JDK 25, Rust with 1.99.1.
+Every program ran in the image behind this page: Kotlin with `kotlinc` 2.4.21 on JDK 25, Rust with 1.99.1.
 
 <Tree guide="for-kotlin" dir="rust" name="kotlin-habits" title="The Rust project" notes={{"src/bin/h1.rs":"one program per habit below (h1 to h10)","Cargo.toml":"no dependencies"}} />
 
@@ -30,7 +32,17 @@ The programs below were run in the image behind this page: Kotlin with `kotlinc`
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h1.rs"]} run="rs-h1" />
 </div>
 
-`?.` chains become `?` inside a function that returns an `Option`, or `map` and `and_then`. `?:` is `unwrap_or` for a plain default and `unwrap_or_else(|| ...)` when the right side costs something or has an effect (the Option lesson shows why), and `!!` is `unwrap`, which panics. The `?` operator is an early return, not a safe call. Two differences show in the last lines. `T?` is a mark on a type, so Kotlin's `m["k"]` gives `null` whether the key holds `null` or is missing, and you ask `in` to tell them apart. `Option` is an ordinary type, so `get` returns `Some(None)` for one and `None` for the other. And a value from unannotated Java reaches Kotlin as a platform type: no compile-time nullability error, and Kotlin inserts a run-time check where you assign it to a non-null type ([the Kotlin docs](https://kotlinlang.org/docs/java-interop.html)); safe Rust has no such thing. See [Option](/learn/option/).
+The translation:
+
+- `?.` chains become `?` inside a function that returns an `Option`, or `map` and `and_then`.
+- `?:` is `unwrap_or` for a plain default, and `unwrap_or_else(|| ...)` when the right side costs something or has an effect (the Option lesson shows why).
+- `!!` is `unwrap`, which panics.
+
+Watch out for `?`: in Rust it's an early return, not a safe call.
+
+Two differences show in the last lines. `T?` is a mark on a type, so Kotlin's `m["k"]` gives `null` whether the key holds `null` or is missing, and you ask `in` to tell them apart. `Option` is an ordinary type, so `get` returns `Some(None)` for one and `None` for the other.
+
+And a value from unannotated Java reaches Kotlin as a platform type: no compile-time nullability error, and Kotlin inserts a run-time check where you assign it to a non-null type ([the Kotlin docs](https://kotlinlang.org/docs/java-interop.html)). Safe Rust has no such thing. See [Option](/learn/option/).
 
 ### 2. Exceptions become return values
 
@@ -39,7 +51,7 @@ The programs below were run in the image behind this page: Kotlin with `kotlinc`
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h2.rs"]} run="rs-h2" />
 </div>
 
-`toInt()` throws, and nothing in the signature of `parseAge` says so. Kotlin's `runCatching` and `toIntOrNull` are the nearest thing; the difference is that Rust's compiler makes you handle the failure. In Rust the failure is part of the return type, and `?` hands it to the caller. Treat the `Result` as the number and the build fails:
+`toInt()` throws, and nothing in the signature of `parseAge` says so. In Rust the failure is part of the return type, and `?` hands it to the caller. Kotlin's `runCatching` and `toIntOrNull` are the nearest thing; the difference is that Rust's compiler makes you handle the failure. Treat the `Result` as the number and the build fails:
 
 <Files guide="for-kotlin" dir="fail" files={["h2.rs"]} />
 <Session guide="for-kotlin" run="fail-h2" />
@@ -55,7 +67,9 @@ A panic is for a bug, not for input you expected to be wrong. See [Errors](/lear
 
 <Session guide="for-kotlin" run="fail-h3" />
 
-The value now belongs to `b`. Where Kotlin has two names for one object, Rust has one owner, and `a` cannot be read. The compiler's own hint is `.clone()`, which makes a second value. There is no collector to free it later: the owner's scope end does it, at a point you can read in the code. In the program below, a value with a `Drop` impl prints when `b`'s scope ends.
+The value now belongs to `b`. Where Kotlin has two names for one object, Rust has one owner, and `a` can't be read any more. The compiler's own hint is `.clone()`, which makes a second value.
+
+There's no collector to free it later. The owner's scope end does it, at a point you can read in the code. In the program below, a value with a `Drop` impl prints when `b`'s scope ends.
 
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h3.rs"]} run="rs-h3" />
 
@@ -68,7 +82,7 @@ See [Ownership](/learn/ownership/#moves) and [Copy or reference](/learn/copy-or-
 <Files guide="for-kotlin" dir="fail" files={["h4.rs"]} />
 </div>
 
-`val xs` stops you reassigning `xs`, not calling `xs.add`. The `List<Int>` named `view` is read-only for whoever holds it, but it printed the new item, and a cast got the writes back. A Rust `&[i32]` is a borrow: while it is still going to be used, nobody can change the `Vec`.
+`val xs` stops you reassigning `xs`, not calling `xs.add`. The `List<Int>` named `view` is read-only for whoever holds it, yet it printed the new item, and a cast got the writes back. A Rust `&[i32]` is a borrow: while it's still going to be used, nobody can change the `Vec`.
 
 <Session guide="for-kotlin" run="fail-h4" />
 
@@ -76,7 +90,7 @@ Use the view first, then push. A borrow ends at its last use:
 
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h4.rs"]} run="rs-h4" />
 
-A Rust `let` without `mut` also freezes the contents, so a `Vec` there cannot be pushed to (the [Variables](/learn/variables/#frozen-unless-you-say-mut) lesson runs it). See [Borrowing](/learn/borrowing/) and [Mutable borrows](/learn/mutable-borrows/#changing-a-list-while-looping-over-it).
+A Rust `let` without `mut` also freezes the contents, so a `Vec` there can't be pushed to (the [Variables](/learn/variables/#frozen-unless-you-say-mut) lesson runs it). See [Borrowing](/learn/borrowing/) and [Mutable borrows](/learn/mutable-borrows/#changing-a-list-while-looping-over-it).
 
 ### 5. A `data class` becomes a struct with derives, and `copy` becomes `..`
 
@@ -85,7 +99,7 @@ A Rust `let` without `mut` also freezes the contents, so a `Vec` there cannot be
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h5.rs"]} run="rs-h5" />
 </div>
 
-`copy` is shallow in Kotlin: `b` shares `tags` with `a`, so adding a tag to `b` changed `a`, and the last line is `true`. In Rust, printing with `{:?}`, `==` and `clone` are opt-in (`derive`), and `..a.clone()` is a separate list, so `a` is untouched and the comparison is `false`. See [Structs](/learn/structs/#building-one-struct-from-another) and [Common traits](/learn/common-traits/).
+`copy` is shallow in Kotlin: `b` shares `tags` with `a`, so adding a tag to `b` changed `a` too, and the last line is `true`. In Rust, printing with `{:?}`, `==` and `clone` are opt-in (`derive`), and `..a.clone()` is a separate list, so `a` is untouched and the comparison is `false`. See [Structs](/learn/structs/#building-one-struct-from-another) and [Common traits](/learn/common-traits/).
 
 ### 6. A subclass is a type; an enum variant is not
 
@@ -94,7 +108,7 @@ A Rust `let` without `mut` also freezes the contents, so a `Vec` there cannot be
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h6.rs"]} run="rs-h6" />
 </div>
 
-Exhaustiveness is the same idea in both: [Enums](/learn/enums/#match-must-cover-every-variant) runs the missing-case error. The difference is that `circleArea(c: Circle)` compiles in Kotlin, and a variant is not a type in Rust:
+Exhaustiveness is the same idea in both: [Enums](/learn/enums/#match-must-cover-every-variant) runs the missing-case error. The difference: `circleArea(c: Circle)` compiles in Kotlin, but a variant isn't a type in Rust:
 
 <Files guide="for-kotlin" dir="fail" files={["h6.rs"]} />
 <Session guide="for-kotlin" run="fail-h6" />
@@ -108,7 +122,7 @@ If you need a function for circles only, make `Circle` a struct and let the vari
 <Files guide="for-kotlin" dir="kt" files={["h7_fail.kt"]} run="kt-h7-fail" lang="kotlin" />
 </div>
 
-`21.speak()` works, but `Int` does not become a `Speaker`, so `announce(21)` is refused. In Rust the `impl` is the implementation, and the value goes wherever the trait is asked for:
+`21.speak()` works, but `Int` doesn't become a `Speaker`, so `announce(21)` is refused. In Rust the `impl` is the implementation, and the value goes wherever the trait is asked for:
 
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h7.rs"]} run="rs-h7" />
 
@@ -121,7 +135,9 @@ The price is the orphan rule: roughly, you can implement your trait for any type
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h8.rs"]} run="rs-h8" />
 </div>
 
-`val (y, x) = Point(1, 2)` binds by position, so `x` is 2 (the names are only labels). `let Point { y, x } = ...` binds by field name, so `x` is 1. Where Kotlin tests `is` and then uses the smart-cast variable, Rust matches the variant and binds its contents in one step, with an `if` guard for the length check. Anything the `when` called `else` is `_`. A value of unknown type (`Any`) becomes an enum listing the cases you accept. See [Patterns](/learn/patterns/) and [Match](/learn/match/).
+`val (y, x) = Point(1, 2)` binds by position, so `x` is 2 (the names are only labels). `let Point { y, x } = ...` binds by field name, so `x` is 1.
+
+Where Kotlin tests `is` and then uses the smart-cast variable, Rust matches the variant and binds its contents in one step, with an `if` guard for the length check. Anything the `when` called `else` is `_`. A value of unknown type (`Any`) becomes an enum listing the cases you accept. See [Patterns](/learn/patterns/) and [Match](/learn/match/).
 
 ### 9. Default arguments and scope functions have no direct equivalent
 
@@ -139,11 +155,18 @@ Rust has no default or named arguments and no overloads. Name the fields in a st
 <Files guide="for-kotlin" dir="rust" files={["src/bin/h10.rs"]} run="rs-h10" />
 </div>
 
-Inside `runBlocking`, `async` schedules the coroutine by default (`CoroutineStart.LAZY` changes that; not run here), and it ran even though `fetch(2)` was never awaited. In Rust, calling `fetch(1)` ran nothing until `block_on` polled it, and `fetch(2)` never printed. The standard library has the `Future` trait but no runtime, so the program writes the smallest executor ([The standard library has no runtime](/learn/async-basics/#the-standard-library-has-no-runtime)); real programs use [Tokio](/build/tokio/). `suspend` is a function colour and `.await` marks each wait ([function colour](/learn/async-basics/#what-the-keyword-costs-function-colour)). Cancelling is dropping the future ([Dropping a future cancels it](/learn/async-basics/#dropping-a-future-cancels-it)). `kotlinx.coroutines` comes from the jar in the compiler's `lib` directory.
+Inside `runBlocking`, `async` schedules the coroutine by default (`CoroutineStart.LAZY` changes that; not run here), and it ran even though `fetch(2)` was never awaited. In Rust, calling `fetch(1)` ran nothing until `block_on` polled it, and `fetch(2)` never printed.
+
+The standard library has the `Future` trait but no runtime, so the program writes the smallest executor ([The standard library has no runtime](/learn/async-basics/#the-standard-library-has-no-runtime)); real programs use [Tokio](/build/tokio/). Two more translations:
+
+- `suspend` is a function colour, and `.await` marks each wait ([function colour](/learn/async-basics/#what-the-keyword-costs-function-colour)).
+- Cancelling is dropping the future ([Dropping a future cancels it](/learn/async-basics/#dropping-a-future-cancels-it)).
+
+(`kotlinx.coroutines` comes from the jar in the compiler's `lib` directory.)
 
 ## Idiom by idiom
 
-The same 19 lines in each language, from `idioms.kt` and `src/main.rs`. The session compiles both, diffs their output, and prints it.
+Your everyday Kotlin lines, in Rust. The rows come from `idioms.kt` and `src/main.rs`, which print the same 19 lines; the session compiles both, diffs their output, and prints it.
 
 <Files guide="for-kotlin" dir="idioms" files={["idioms.kt"]} lang="kotlin" />
 <Files guide="for-kotlin" dir="idioms" files={["src/main.rs"]} run="idioms" />
@@ -170,7 +193,13 @@ The same 19 lines in each language, from `idioms.kt` and `src/main.rs`. The sess
 | `when (k) { 1, 2 -> "low"; else -> "high" }` | `match k { 1 \| 2 => "low", _ => "high" }` |
 | `"kotlin".substring(1, 3)` | `&"kotlin"[1..3]` |
 
-Three rows need care. `1..3` includes 3 in Kotlin and stops before 3 in Rust, so the spellings look alike and mean different things. In Kotlin `f("x")` throws, and the Rust `f` returns a `Result` that `unwrap_or` unpacks. The Rust `[1..3]` counts bytes, where `substring` counts UTF-16 units, so they agree on ASCII text; for other text the numbers count different things, and a Rust range that ends inside a character panics ([Strings](/learn/strings/)). The Rust program uses a small helper, `show`, to print a missing value as `null`, so that the two outputs can be compared. It uses arrays for fixed lists; use `vec!` for a list that grows.
+Three rows need care:
+
+- **`1..3`** includes 3 in Kotlin and stops before 3 in Rust. Same spelling, different meaning.
+- **`f("x")`** throws in Kotlin; the Rust `f` returns a `Result` that `unwrap_or` unpacks.
+- **`[1..3]`** in Rust counts bytes, where `substring` counts UTF-16 units. They agree on ASCII text; for other text the numbers count different things, and a Rust range that ends inside a character panics ([Strings](/learn/strings/)).
+
+The Rust program uses a small helper, `show`, to print a missing value as `null`, so that the two outputs can be compared. It uses arrays for fixed lists; use `vec!` for a list that grows.
 
 ## Toolchain map
 

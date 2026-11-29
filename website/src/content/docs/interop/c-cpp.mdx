@@ -5,7 +5,9 @@ description: "Rust and C/C++ interop: call Rust from C with cbindgen, C from Rus
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-Rust and C can call each other because they share one thing, the C calling convention, which `extern "C"` selects. Everything else is a convention you keep by hand: struct layout, who frees a pointer, what happens on failure. This page builds a small Rust library, `bridge`, and calls it from C and C++ (and from [five other languages](#the-same-library-from-other-languages)). Then it goes the other way: Rust calling a C library through `bindgen`, and a C++ class through `cxx`.
+Rust and C can call each other because they share one thing: the C calling convention, which `extern "C"` selects. Everything else is a convention you keep by hand. Who frees a pointer. What layout a struct has. What happens when a panic meets C code. Get one wrong and the compiler can't tell you; AddressSanitizer or a crash will.
+
+This page builds a small Rust library, `bridge`, and calls it from C and C++ (and from [five other languages](#the-same-library-from-other-languages)), showing each of those mistakes on purpose. Then it goes the other way: Rust calling a C library through `bindgen`, and a C++ class through `cxx`.
 
 Everything not marked "not run" ran in the image behind this site (Linux ARM64, Rust 1.99.1, GCC 14.2; `.a`, `.so` and `LD_LIBRARY_PATH` are Linux names). The image has no cbindgen or libclang, so the runs install them; steps that need the network say so, and versions are pinned.
 
@@ -17,7 +19,14 @@ Everything not marked "not run" ran in the image behind this site (Linux ARM64, 
 
 <Files guide="interop-c-cpp" dir="rust" files={["src/lib.rs", "Cargo.toml"]} />
 
-Four things make a Rust function callable from C. `extern "C"` picks the C calling convention. `#[unsafe(no_mangle)]` keeps the symbol name as written, so the linker finds `point_distance`. `#[repr(C)]` gives a struct the layout a C compiler would. And the signature uses types C has: integers, floats, pointers, `repr(C)` structs. Dereferencing a raw pointer is `unsafe` ([the unsafe lesson](/learn/unsafe/)), so each block carries a `// SAFETY:` comment and each function a `# Safety` section for its caller.
+Four things make a Rust function callable from C:
+
+- `extern "C"` picks the C calling convention.
+- `#[unsafe(no_mangle)]` keeps the symbol name as written, so the linker finds `point_distance`.
+- `#[repr(C)]` gives a struct the layout a C compiler would.
+- The signature uses types C has: integers, floats, pointers, `repr(C)` structs.
+
+Dereferencing a raw pointer is `unsafe` ([the unsafe lesson](/learn/unsafe/)), so each block carries a `// SAFETY:` comment and each function a `# Safety` section for its caller.
 
 The three `crate-type` values build `libbridge.a` (static), `libbridge.so` (shared) and an `rlib` for Rust users ([linkage](https://doc.rust-lang.org/reference/linkage.html)).
 
@@ -29,23 +38,23 @@ The [edition guide](https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-att
 
 <Session guide="interop-c-cpp" run="old-extern-block" />
 
-A lint covers signatures C cannot express. `improper_ctypes_definitions` only warns by default; here it is denied so the message shows:
+A lint covers signatures C can't express. `improper_ctypes_definitions` only warns by default; here it's denied so the message shows:
 
 <Session guide="interop-c-cpp" run="improper-ctypes" />
 
 ## Rust called from C
 
-You do not write the C declarations by hand. [cbindgen](https://github.com/mozilla/cbindgen) ("creates C/C++11 headers for Rust libraries which expose a public C API", says its README) reads the source and writes the header. This view drops the comments copied from the `///` docs:
+You don't write the C declarations by hand. [cbindgen](https://github.com/mozilla/cbindgen) ("creates C/C++11 headers for Rust libraries which expose a public C API", says its README) reads the source and writes the header. This view drops the comments copied from the `///` docs:
 
 <Session guide="interop-c-cpp" run="header" only={[0, 1, 2]} />
 
-`Accumulator` is an incomplete type: C holds a pointer and cannot look inside. `&mut Accumulator` became `struct Accumulator *`, and the promise that the pointer is valid lives in the `# Safety` docs. `cpp_compat = true` in `cbindgen.toml` adds the `extern "C"` guard for C++.
+`Accumulator` is an incomplete type: C holds a pointer and can't look inside. `&mut Accumulator` became `struct Accumulator *`, and the promise that the pointer is valid lives in the `# Safety` docs. `cpp_compat = true` in `cbindgen.toml` adds the `extern "C"` guard for C++.
 
 <Files guide="interop-c-cpp" dir="rust" files={["c/main.c"]} lang="c" />
 
 <Session guide="interop-c-cpp" run="c-run" only={[3]} />
 
-A static library does not say what it needs, but rustc can print the list (it is where `-lpthread -ldl -lm` came from):
+A static library doesn't say what it needs, but rustc can print the list (it is where `-lpthread -ldl -lm` came from):
 
 <Session guide="interop-c-cpp" run="c-run" only={[4]} />
 
@@ -59,7 +68,9 @@ The two `Reading` lines agree because of `repr(C)`. The last line is the same fi
 
 ## Who frees what
 
-Rust allocated the string `greeting` returns, so Rust must free it: `greeting_free` takes it back with `CString::from_raw`. `Accumulator` follows the same rule with `Box::into_raw` and `Box::from_raw`. The docs for [`CString::from_raw`](https://doc.rust-lang.org/std/ffi/struct.CString.html#method.from_raw) warn that taking ownership of a string "allocated by foreign code" is "likely to lead to undefined behavior or allocator corruption". The rule runs both ways: the [cgo docs](https://pkg.go.dev/cmd/cgo) say a `C.CString` "is allocated in the C heap using malloc" and "it is the caller's responsibility to arrange for it to be freed". Give a pointer back to the code that made it.
+The one rule: give a pointer back to the code that made it.
+
+Rust allocated the string `greeting` returns, so Rust must free it: `greeting_free` takes it back with `CString::from_raw`. `Accumulator` follows the same rule with `Box::into_raw` and `Box::from_raw`. The docs for [`CString::from_raw`](https://doc.rust-lang.org/std/ffi/struct.CString.html#method.from_raw) warn that taking ownership of a string "allocated by foreign code" is "likely to lead to undefined behavior or allocator corruption". The rule runs both ways: the [cgo docs](https://pkg.go.dev/cmd/cgo) say a `C.CString` "is allocated in the C heap using malloc" and "it is the caller's responsibility to arrange for it to be freed".
 
 A C program that follows the rule gets no report from AddressSanitizer (this is `c/main.c` rebuilt with `-fsanitize=address`):
 
@@ -117,7 +128,7 @@ The `T` lines are the 11 functions marked `#[unsafe(no_mangle)]`. Now the C prog
 
 <Session guide="interop-c-cpp" run="linking" only={[5, 6, 7, 8, 9]} />
 
-The program linked against the `.a` lists no `libbridge`, because that code was copied in (libc and others are still loaded dynamically). The other asks the loader for `libbridge.so` at start-up, and the loader failed to find it until `LD_LIBRARY_PATH` pointed there. (The linker's `-rpath` option can store a path in the program; I did not run it.)
+The program linked against the `.a` lists no `libbridge`, because that code was copied in (libc and others are still loaded dynamically). The other asks the loader for `libbridge.so` at start-up, and the loader couldn't find it until `LD_LIBRARY_PATH` pointed there. (The linker's `-rpath` option can store a path in the program; not run here.)
 
 Without `#[unsafe(no_mangle)]` a function still exists, under a Rust-mangled name, while the header still declares `point_distance`. The error comes from the linker:
 
@@ -137,7 +148,11 @@ The bindings include compile-time checks of the size and each field offset, and 
 
 ## C++: cxx
 
-C++ classes, templates and exceptions have no C equivalent, so a C-style header cannot describe them. The [cxx](https://cxx.rs/) crate takes another route: you describe the boundary once in a `#[cxx::bridge]` module, and `cxx-build` generates the C++ side. The `Stats` struct is declared once and used by both languages. `String` in the bridge is `rust::String`, and `std::string` is `CxxString` ([type table](https://cxx.rs/bindings.html)). A C++ function that can throw is declared `-> Result<i32>` and its exception arrives as an `Err` ([docs](https://cxx.rs/binding/result.html)).
+C++ classes, templates and exceptions have no C equivalent, so a C-style header can't describe them. The [cxx](https://cxx.rs/) crate takes another route: you describe the boundary once in a `#[cxx::bridge]` module, and `cxx-build` generates the C++ side.
+
+- The `Stats` struct is declared once and used by both languages.
+- `String` in the bridge is `rust::String`, and `std::string` is `CxxString` ([type table](https://cxx.rs/bindings.html)).
+- A C++ function that can throw is declared `-> Result<i32>`, and its exception arrives as an `Err` ([docs](https://cxx.rs/binding/result.html)).
 
 <Files guide="interop-c-cpp" dir="cxx" files={["src/main.rs", "src/counter.h", "src/counter.cc", "build.rs"]} />
 
@@ -147,7 +162,7 @@ The `Counter` lives in a `UniquePtr` owned by Rust, and dropping it ran the C++ 
 
 ## The same library from other languages
 
-Each program calls `greeting` and returns the string with `greeting_free`; all but Kotlin also call `point_distance` (a struct passed by value). I ran them against `libbridge.so` (Go against `libbridge.a`).
+Each program calls `greeting` and returns the string with `greeting_free`; all but Kotlin also call `point_distance` (a struct passed by value). They ran against `libbridge.so` (Go against `libbridge.a`).
 
 | Language | How it calls into Rust | Run? |
 | --- | --- | --- |

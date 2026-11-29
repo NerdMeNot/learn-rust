@@ -5,11 +5,13 @@ description: "Rust for Python developers: ten Python habits Rust treats differen
 
 import { Files, Remember, Session } from '../../../components/guide'
 
-A lot of Python carries over to Rust, and a few habits do not. This page lists ten of those habits. Each one was run twice in the same image, as a Python program and as a Rust program, so the outputs and compiler errors below are real ones. It summarises the lessons and links to them; it does not replace them.
+You'll read most Rust on sight: `for x in items`, `match`, f-string-style formatting. What trips you up is ten Python habits that Rust won't let slide. Type hints nobody enforces. Two names for one list. The mutable default argument. `0 or 5`. A counter you trusted the GIL to protect.
+
+Each habit below is one Python program and one Rust program, run side by side, so you see exactly where Rust stops you and why. The outputs and compiler errors are real runs. Each section ends with a link to the lesson that goes deeper.
 
 <Session guide="for-python" run="versions" title="the image behind this page" />
 
-<Remember>Python finds many mistakes when the line runs, if it ever does, unless you also run a checker. Rust asks for the type and the owner up front, so the compiler refuses several of the ten habits below before the program starts.</Remember>
+<Remember>Python finds many mistakes when the line runs, if it ever does, unless you also run a checker. Rust asks for the type and the owner up front, so the compiler refuses several of these habits before the program starts.</Remember>
 
 ## What carries over
 
@@ -23,29 +25,29 @@ A lot of Python carries over to Rust, and a few habits do not. This page lists t
 
 ### 1. Type hints are notes, not rules
 
-**Your habit:** write `count: int = "five"`, or call a function marked `int` with strings. Python runs it. The `typing` docs say why: "The Python runtime does not enforce function and variable type annotations."
+**Your habit:** write `count: int = "five"`, or call a function marked `int` with strings. Python runs it anyway. The `typing` docs say why: "The Python runtime does not enforce function and variable type annotations."
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h1_types.py"]} run="h1-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h1_types.rs"]} run="h1-rs" />
 </div>
 
-A checker such as mypy does read the hints, and finds both mistakes before the run (the steps to install it are in the toolchain map below; they need network):
+mypy does read the hints, and catches both mistakes before the run (installing it is in the toolchain map below, and needs network):
 
 <Session guide="for-python" run="python-tools" only={[3, 4]} />
 
-In Rust the compiler is the checker, and it builds nothing when it reports an error, so the program does not run at all. [Declarations and types](/learn/declarations-types/) covers the syntax. Python's `int` has no fixed size, where Rust asks you to pick one ([Big numbers are not built in](/learn/types/#big-numbers-are-not-built-in)).
+In Rust the compiler is the checker. When it reports an error it builds nothing, so the program never runs. [Declarations and types](/learn/declarations-types/) covers the syntax. Python's `int` has no fixed size, where Rust asks you to pick one ([Big numbers are not built in](/learn/types/#big-numbers-are-not-built-in)).
 
 ### 2. Two names, one list
 
-**Your habit:** `b = a` and then `b.append(4)`, or a function that appends to the list you passed. Both change `a`. In Python each name leads to an object, and nothing in the `def` line says a function will change its argument.
+**Your habit:** `b = a` and then `b.append(4)`, or a function that appends to the list you passed. Both change `a`. Each Python name points at an object, and nothing in the `def` line warns you that a function will change its argument.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h2_alias.py"]} run="h2-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h2_alias.rs"]} run="h2-rs" />
 </div>
 
-In Rust `let mut b = a;` moves the vector into `b`, so using `a` afterwards is E0382. You pick what you meant: `a.clone()` for an independent copy, or lend the list with `&mut` so a function can change it. The signature says so, and so does the call:
+In Rust `let mut b = a;` moves the vector into `b`, so using `a` afterwards is E0382. You have to say what you meant: `a.clone()` for an independent copy, or lend the list with `&mut` so a function can change it. Then the signature says so, and so does the call:
 
 <Files guide="for-python" dir="ex" files={["h2_fixed.rs"]} run="h2-fixed" />
 
@@ -53,14 +55,14 @@ Read [Ownership](/learn/ownership/), [Borrowing](/learn/borrowing/) and [Mutable
 
 ### 3. Default arguments, and the mutable default
 
-**Your habit:** `def add_item(item, bucket=[])`. The default list is made once, when `def` runs, so the second call sees the first call's item. The Python reference says the default "is evaluated once, when the function is defined, and that the same 'pre-computed' value is used for each call", and suggests `None` and a test, which is the second function below.
+**Your habit:** `def add_item(item, bucket=[])`. You've probably been bitten by this one: the default list is made once, when `def` runs, so the second call sees the first call's item. The Python reference says the default "is evaluated once, when the function is defined, and that the same 'pre-computed' value is used for each call", and suggests `None` and a test, which is the second function below.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h3_default.py"]} run="h3-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h3_default.rs"]} run="h3-rs" />
 </div>
 
-Rust has no default arguments, so there is no default value to share between calls. A call that leaves the argument out is an error, and `None` builds a fresh vector inside the call:
+Rust has no default arguments, so there's nothing to share between calls. Leave the argument out and it's an error; pass `None` and the function builds a fresh vector inside the call:
 
 <Session guide="for-python" run="h3-missing" />
 
@@ -68,51 +70,51 @@ The struct forms (`Default`, a literal ending in `..Default::default()`, a build
 
 ### 4. Exceptions become return values
 
-**Your habit:** let `int(text)` raise and catch `ValueError` somewhere above. Nothing in `def parse_port(text)` tells a caller it can raise.
+**Your habit:** let `int(text)` raise, and catch `ValueError` somewhere above. Nothing in `def parse_port(text)` tells a caller it can raise.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h4_errors.py"]} run="h4-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h4_errors.rs"]} run="h4-rs" />
 </div>
 
-In Rust the failure is in the signature: `Result<u16, ParseIntError>`. You handle it with `match`, pass it up with `?`, or stop with `unwrap`/`expect`, which panic. Discarding a `Result` is a compiler warning ([Do not ignore a Result](/learn/errors/#do-not-ignore-a-result)). There is no `finally`: cleanup is `Drop` ([Cleanup still happens](/learn/errors/#cleanup-still-happens)). See [Errors](/learn/errors/).
+In Rust the failure is part of the signature: `Result<u16, ParseIntError>`. You handle it with `match`, pass it up with `?`, or stop with `unwrap`/`expect`, which panic. Throwing a `Result` away is a compiler warning ([Do not ignore a Result](/learn/errors/#do-not-ignore-a-result)). There is no `finally`: cleanup is `Drop` ([Cleanup still happens](/learn/errors/#cleanup-still-happens)). See [Errors](/learn/errors/).
 
 ### 5. `None`, truthiness and `or`
 
-**Your habit:** `x or default`, `if items:` and `d.get(key).upper()`. The run shows two traps. `0 or 5` is `5` even though `0` was a real value, and `get("bob")` returned `None`, which has no `upper`, found when that line ran.
+**Your habit:** `x or default`, `if items:` and `d.get(key).upper()`. The run shows two traps. `0 or 5` is `5`, even though `0` was a real value. And `get("bob")` returned `None`, which has no `upper`, and you only found out when that line ran.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h5_none.py"]} run="h5-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h5_none.rs"]} run="h5-rs" />
 </div>
 
-`get` returns an `Option`, a different type from the text inside it, so the call does not compile until you say what happens for `None`: `match`, `map`, or `unwrap_or(5)`, which replaces only `None`. An `if` takes only a `bool`, so `if items:` is `if !items.is_empty()` (rows in the table below). See [Option](/learn/option/) and [Only a bool is a condition](/learn/if-else/#only-a-bool-is-a-condition).
+`get` returns an `Option`, a different type from the text inside it, so the code won't compile until you say what happens for `None`: `match`, `map`, or `unwrap_or(5)`, which replaces only `None`. An `if` takes only a `bool`, so `if items:` is `if !items.is_empty()` (rows in the table below). See [Option](/learn/option/) and [Only a bool is a condition](/learn/if-else/#only-a-bool-is-a-condition).
 
 ### 6. Duck typing becomes traits
 
-**Your habit:** put any objects with an `area()` method in a list. Python looks the method up by name when the call runs, so the list builds, `4` prints, and `Rock` fails afterwards.
+**Your habit:** put any objects with an `area()` method in a list. Python looks the method up by name when the call runs, so the list builds, `4` prints, and only then does `Rock` fail.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h6_duck.py"]} run="h6-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h6_duck.rs"]} run="h6-rs" />
 </div>
 
-In Rust a type joins the list by declaring `impl Shape for Rock`, and the compiler refuses the line that builds the list, so even the first `4` is not printed. The price is that you write the `impl`. For a closed set of types an enum is often the better answer ([A trait or an enum?](/learn/traits/#a-trait-or-an-enum)). See [Traits](/learn/traits/) and [Trait objects](/learn/trait-objects/).
+In Rust a type gets into the list by declaring `impl Shape for Rock`. Without it, the compiler refuses the line that builds the list, so not even the first `4` prints. The price is that you write the `impl`. For a closed set of types an enum is often the better answer ([A trait or an enum?](/learn/traits/#a-trait-or-an-enum)). See [Traits](/learn/traits/) and [Trait objects](/learn/trait-objects/).
 
 ### 7. Comprehensions are eager; Rust chains wait
 
-**Your habit:** a list comprehension runs now, so `[square(n) for n in nums]` works for its side effects. A generator expression waits, and the run shows both orders.
+**Your habit:** a list comprehension runs right away, so `[square(n) for n in nums]` works for its side effects. A generator expression waits. The run shows both orders.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h7_lazy.py"]} run="h7-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h7_lazy.rs"]} run="h7-rs" />
 </div>
 
-A Rust chain is shaped like your generator expression: `map` does nothing until something consumes it, here `collect`. A chain that nothing consumes is a compiler warning, and `square` did not print. So do not use `map` for side effects: write a `for` loop. See [Iterators](/learn/iterators/).
+A Rust chain behaves like your generator expression: `map` does nothing until something consumes it, here `collect`. A chain that nothing consumes is a compiler warning, and `square` never printed. So don't use `map` for side effects. Write a `for` loop. See [Iterators](/learn/iterators/).
 
 ### 8. Objects are open; structs are closed
 
-**Your habit:** a typo in an assignment makes a new attribute. `@dataclass` generates `__init__` and `__repr__`, but by default the instance is still an ordinary object whose attributes can be added.
+**Your habit:** a typo in an assignment quietly makes a new attribute. `@dataclass` generates `__init__` and `__repr__`, but by default the instance is still an ordinary object whose attributes can be added.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h8_class.py"]} run="h8-py" lang="python" />
@@ -123,14 +125,16 @@ A Rust struct has the fields you declared, and the compiler suggests the one you
 
 ### 9. The GIL is not your lock
 
-**Your habit:** share a counter between threads and rely on the GIL. In the standard CPython build one thread runs Python bytecode at a time, but that does not make "read, add, write back" one step. Here four threads each add one 2,000,000 times, with a function call between the read and the write.
+**Your habit:** share a counter between threads and trust the GIL. In the standard CPython build one thread runs Python bytecode at a time, but that doesn't make "read, add, write back" one step. Here four threads each add one 2,000,000 times, with a function call between the read and the write.
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h9_threads.py"]} run="h9-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h9_threads.rs"]} run="h9-rs" />
 </div>
 
-The Python total differs from run to run and was short in the run above. A plain `count += 1` loop printed the exact total in the lessons' runs on this build, but that is how this build behaves, not a promise ([Send and Sync](/learn/send-sync/) shows both). I did not run a free-threaded Python build. Rust has no interpreter lock. The `Mutex` makes the total exact, and sharing an `Rc` with a thread is refused when the program is compiled:
+The Python total changes from run to run, and it came up short above. (A plain `count += 1` loop printed the exact total in the lessons' runs on this build, but that's how this build behaves, not a promise; [Send and Sync](/learn/send-sync/) shows both. No free-threaded Python build was run.)
+
+Rust has no interpreter lock. The `Mutex` makes the total exact, and sharing an `Rc` with a thread is refused at compile time:
 
 <Session guide="for-python" run="h9-rc" />
 
@@ -138,18 +142,18 @@ Python threads are still useful for waiting on I/O; [Threads](/learn/threads/) m
 
 ### 10. `async` looks the same, and the runtime is your choice
 
-**Your habit:** call `hello()` and expect it to start. In both languages it does not: the coroutine or future is a value that something has to drive. Python warns at run time, when the unused coroutine is collected. The `asyncio` docs say "simply calling a coroutine will not schedule it to be executed".
+**Your habit:** call `hello()` and expect it to start. In both languages it doesn't: the coroutine or future is a value that something has to drive. Python warns at run time, when the unused coroutine is collected. The `asyncio` docs say "simply calling a coroutine will not schedule it to be executed".
 
 <div class="lr-compare">
 <Files guide="for-python" dir="py" files={["h10_async.py"]} run="h10-py" lang="python" />
 <Files guide="for-python" dir="ex" files={["h10_async.rs"]} run="h10-rs" />
 </div>
 
-Rust warns when the program is compiled, and `hello` did not print. The other difference: `asyncio.run` comes with Python, and the Rust standard library has the `Future` trait but no runtime ([The standard library has no runtime](/learn/async-basics/#the-standard-library-has-no-runtime)), so you add one. See [Async basics](/learn/async-basics/) and [Async with Tokio](/build/tokio/).
+Rust warns at compile time, and `hello` never printed. The bigger difference: `asyncio.run` comes with Python, while the Rust standard library has the `Future` trait but no runtime ([The standard library has no runtime](/learn/async-basics/#the-standard-library-has-no-runtime)), so you add one. See [Async basics](/learn/async-basics/) and [Async with Tokio](/build/tokio/).
 
 ## Idiom by idiom
 
-Both programs behind this table printed the same lines, and `diff` found no difference. The Python program prints through `json.dumps` so that its lines can be compared with Rust's `{:?}`; plain `print` would show `True` and `'fig'`. The left cell is a line of the Python program; the right cell is a line of the Rust program.
+Every row is a real line from two programs, one Python and one Rust, and `diff` found no difference in what they printed.
 
 | You write in Python | In Rust |
 | --- | --- |
@@ -175,15 +179,23 @@ Both programs behind this table printed the same lines, and `diff` found no diff
 
 <Session guide="for-python" run="idioms" only={[1, 2]} />
 
-Where the meaning differs and not only the spelling: Rust's `/` truncates (`-7 / 2` is `-3`), so the floor-division row uses `div_euclid`, which agrees with Python for a positive divisor ([Division and remainder](/learn/types/#division-and-remainder)). `len(s)` counts code points and `s.len()` counts bytes, which is why the two `len` rows have different Rust spellings ([Strings](/learn/strings/)). `unwrap()` on the file row panics where Python raises `FileNotFoundError`; a function would return the error with `?`. Three more rows look equal and are not:
+The Python program prints through `json.dumps` so its lines can be compared with Rust's `{:?}`; plain `print` would show `True` and `'fig'`.
+
+Some rows differ in meaning, not only spelling:
+
+- Rust's `/` truncates (`-7 / 2` is `-3`), so the floor-division row uses `div_euclid`, which agrees with Python for a positive divisor ([Division and remainder](/learn/types/#division-and-remainder)).
+- `len(s)` counts code points and `s.len()` counts bytes, which is why the two `len` rows have different Rust spellings ([Strings](/learn/strings/)).
+- `unwrap()` on the file row panics where Python raises `FileNotFoundError`; a function would return the error with `?`.
+
+And three rows look equal but aren't:
 
 <Session guide="for-python" run="differs" />
 
-`int` accepts underscores and spaces that `parse` rejects, `xs[1:10]` stops at the end where `xs[1..10]` panics (`get` returns `None` instead), and `sorted(words, key=len)` counts code points where `s.len()` counts bytes. For the rest of the Python spellings, each lesson has a table: [Vectors](/learn/vectors/), [Maps](/learn/maps/), [Strings](/learn/strings/), [Text](/learn/text/).
+`int` accepts underscores and spaces that `parse` rejects. `xs[1:10]` stops at the end where `xs[1..10]` panics (`get` returns `None` instead). And `sorted(words, key=len)` counts code points where `s.len()` counts bytes. For the rest of the Python spellings, each lesson has a table: [Vectors](/learn/vectors/), [Maps](/learn/maps/), [Strings](/learn/strings/), [Text](/learn/text/).
 
 ## Toolchain map
 
-The Python side needs pip, and this image has Python but no pip, so the Python steps below install it and three tools into a virtual environment. They need network, and the packages' own dependencies are not pinned. The Rust steps run offline because this project has no dependencies.
+Here's where each everyday Python tool lands. The short version: on the Rust side `cargo` does almost all of it, and type checking is part of the build.
 
 | Job | Python | Rust |
 | --- | --- | --- |
@@ -203,17 +215,17 @@ The Python side needs pip, and this image has Python but no pip, so the Python s
 <Files guide="for-python" dir="rust" files={["Cargo.toml"]} />
 </div>
 
-The Python half. The last step reads `pyproject.toml` with `tomllib`, which comes with Python:
+The Python half. This image has Python but no pip, so these steps install pip and three tools into a virtual environment; they need network, and the packages' own dependencies aren't pinned. The last step reads `pyproject.toml` with `tomllib`, which comes with Python:
 
 <Session guide="for-python" run="python-tools" only={[0, 1, 2, 3, 5, 6, 7, 8]} />
 
-The Rust half:
+The Rust half runs offline, because this project has no dependencies:
 
 <Session guide="for-python" run="rust-tools" />
 
 ## A reading path
 
-The lessons in the order that suits a Python reader:
+If you're going through the course, this order suits a Python reader:
 
 1. [Rust at a glance](/learn/rust-at-a-glance/): one page of syntax, with a Python column.
 2. [What Rust lacks](/learn/what-rust-lacks/): most of your habits fail loudly, such as truthiness and default arguments; `//` does not, it starts a comment.
@@ -232,15 +244,15 @@ The lessons in the order that suits a Python reader:
 
 ## What you will miss
 
-- **Running half-written code.** `h6_duck.py` printed `4` before it failed. The Rust version printed nothing, because a program with a type error is not built. [`todo!()`](https://doc.rust-lang.org/std/macro.todo.html) stands in for a body you have not written yet, so the rest can still compile.
+- **Running half-written code.** `h6_duck.py` printed `4` before it failed. The Rust version printed nothing, because a program with a type error doesn't get built. [`todo!()`](https://doc.rust-lang.org/std/macro.todo.html) stands in for a body you have not written yet, so the rest can still compile.
 - **A REPL.** `python3` opens one. None of the tools in the listing above (`cargo`, `rustc`, `rustfmt`, `rust-analyzer` and others) reads a line of Rust and runs it, and the [Rust Playground](https://play.rust-lang.org/) runs short programs in a browser.
-- **Open objects.** Habit 8 was a mistake, and it was also a feature: adding attributes as you go has no counterpart in a struct. A `HashMap` is the nearest container for data whose keys you do not know in advance.
+- **Open objects.** Habit 8 was a bug, but it was also a feature: adding attributes as you go has no counterpart in a struct. A `HashMap` is the nearest container for data whose keys you do not know in advance.
 - **Unbounded integers and decimals.** `2**200` has no built-in Rust type ([Big numbers are not built in](/learn/types/#big-numbers-are-not-built-in)).
 - **Your data libraries.** pandas and NumPy are packages you install, and the Rust counterparts are crates. The [DataFusion guide](/build/datafusion/) runs one job with a Rust query engine and with several Python data libraries.
 
 ## Try it yourself
 
-Each task starts from one of the programs above. The sessions were run in the image.
+Each task starts from one of the programs above, and the sessions below show what you should see.
 
 1. In `h5_none.rs`, print `users.get("bob").map(|name| name.to_uppercase())` with `{:?}` instead of calling `to_uppercase` on the `Option`. It prints `None` and compiles. Change `"bob"` to `"ada"` and it prints the name inside `Some(...)`.
 2. In `h6_duck.rs`, add `impl Shape for Rock` with an `area` that returns `0`. The program compiles and prints `4` and `0`.

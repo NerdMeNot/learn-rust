@@ -5,9 +5,11 @@ description: "Ten habits from C and C++ that Rust changes, each run in C, C++ an
 
 import { Files, Remember, Session } from '../../../components/guide'
 
-You already know how memory works. What changes is who checks the rules you keep in your head. This page takes ten habits and runs each one in the language it comes from, then in Rust. Each habit is labelled **C**, **C++** or **both**.
+You already know how memory works. You know the double free, the dangling pointer after `push_back`, the moved-from object nobody should touch. You keep those rules in your head. Rust keeps them in the compiler.
 
-Everything was compiled and run in the same Linux ARM64 image as the rest of the course: gcc and g++ 14 with `-Wall -Wextra` (C++ with `-std=c++20`), and Rust 1.99.1. Where a habit is about undefined behaviour, the build adds AddressSanitizer (`-fsanitize=address`, "ASan") or UBSan (`-fsanitize=undefined`). Output with addresses or thread ids in it is marked as changing from run to run.
+This page takes ten habits and runs each one in the language it comes from, then in Rust, so you can watch the bug happen on one side and get refused on the other. Each habit is labelled **C**, **C++** or **both**.
+
+Everything ran in the course's Linux ARM64 image: gcc and g++ 14 with `-Wall -Wextra` (C++ with `-std=c++20`), and Rust 1.99.1. Where a habit is about undefined behaviour, the build adds AddressSanitizer (`-fsanitize=address`, "ASan") or UBSan (`-fsanitize=undefined`). Output with addresses or thread ids in it is marked as changing from run to run.
 
 <Remember>Rust keeps your picture of memory and moves three rules out of your head and into the compiler: who frees, who may alias, and what may be missing.</Remember>
 
@@ -25,7 +27,7 @@ Everything was compiled and run in the same Linux ARM64 image as the rest of the
 
 ### 1. "I decide when to free" (both)
 
-In C, copying a pointer copies the address, so two `free` calls on one block are easy to write. gcc 14 warned (`-Wuse-after-free`) and still built it; ASan stopped the program. In C++, a `new` with a `delete` on only some paths leaks on the others, and LeakSanitizer (part of ASan on Linux) reports it.
+In C, copying a pointer copies the address, so two `free` calls on one block slip in without trying. gcc 14 warned (`-Wuse-after-free`) and built it anyway; ASan stopped the program. In C++, a `new` with a `delete` on only some paths leaks on the others, and LeakSanitizer (part of ASan on Linux) reports it.
 
 In Rust a value is dropped once, when its owner goes out of scope, on whichever path leaves the scope: `drop p` prints before `early: 1`. After `let b = a;` there is one owner, so the second `drop(a)` is error E0382.
 
@@ -40,7 +42,7 @@ Why: the compiler tracks one owner per value, so "who frees" is answered by the 
 
 ### 2. "Indexing past the end is my problem" (both)
 
-C and C++ do not check, and an out-of-range read is undefined behaviour. ASan named a `stack-buffer-overflow` for the C array and a `heap-buffer-overflow` for `v[i]`. In C++ `v.at(i)` is the checked form and throws.
+C and C++ don't check, and an out-of-range read is undefined behaviour. ASan named a `stack-buffer-overflow` for the C array and a `heap-buffer-overflow` for `v[i]`. In C++ `v.at(i)` is the checked form and throws.
 
 In Rust `a[i]` is the checked form. It panics with the length and the index, and `a.get(i)` gives an `Option` instead. The release build panics too.
 
@@ -51,11 +53,11 @@ In Rust `a[i]` is the checked form. It panics with the length and the index, and
 
 <Session guide="for-c-cpp" run="bounds" />
 
-Why: a panic stops the thread with a message, and the bad read does not happen. See [Vectors](/learn/vectors/#adding-reading-and-removing).
+Why: a panic stops the thread with a message, and the bad read never happens. See [Vectors](/learn/vectors/#adding-reading-and-removing).
 
 ### 3. "A moved-from object is still there" (C++)
 
-`std::move` is a cast, and the standard library leaves a moved-from object ["valid but unspecified"](https://en.cppreference.com/w/cpp/utility/move). libstdc++'s vector was empty in this run, and `push_back` on it was allowed. The worse case is a moved-from `unique_ptr`, which is null; dereferencing it crashed ([Smart pointers](/learn/smart-pointers/#translating-from-what-you-know)).
+`std::move` is only a cast, and the standard library leaves a moved-from object ["valid but unspecified"](https://en.cppreference.com/w/cpp/utility/move). libstdc++'s vector was empty in this run, and `push_back` on it was allowed. The worse case is a moved-from `unique_ptr`, which is null; dereferencing it crashed ([Smart pointers](/learn/smart-pointers/#translating-from-what-you-know)).
 
 A Rust move copies the bytes and the compiler forgets the old name. Using `a` afterwards is E0382, so there is no moved-from state to inspect.
 
@@ -72,7 +74,7 @@ Why: "used after move" is caught before the program runs. See [Moves](/learn/own
 
 A `realloc` may move the block (C), and `push_back` may reallocate the vector (C++). The pointer or reference taken before is then dangling. gcc warned about the C case; both runs ended in ASan's `heap-use-after-free`.
 
-Rust refuses at compile time: while `first` is alive, `v` may not be changed (E0502).
+Rust refuses at compile time: while `first` is alive, `v` can't be changed (E0502).
 
 <div class="lr-compare">
 <Files guide="for-c-cpp" dir="habits" files={["c/h04_realloc.c", "cpp/h04_push_back.cpp"]} lang="cpp" title="C and C++" />
@@ -81,11 +83,11 @@ Rust refuses at compile time: while `first` is alive, `v` may not be changed (E0
 
 <Session guide="for-c-cpp" run="invalidate" />
 
-Why: Rust's rule is many readers or one writer, never both, and it is checked at compile time; `const T&` and `T&` do not enforce it. See [A reference into a list that moves](/learn/mutable-borrows/#a-reference-into-a-list-that-moves) and [Working with the Borrow Checker](/learn/borrow-checker/).
+Why: Rust's rule is many readers or one writer, never both, and it's checked at compile time; `const T&` and `T&` don't enforce it. See [A reference into a list that moves](/learn/mutable-borrows/#a-reference-into-a-list-that-moves) and [Working with the Borrow Checker](/learn/borrow-checker/).
 
 ### 5. "A missing value is a null pointer" (C)
 
-`strchr` returns `NULL` when there is no `=`, and `eq + 1` then does arithmetic on null. ASan reported a read at address `0x1`. C++'s `std::optional` is the same idea, but `*o` on an empty one is undefined behaviour ([cppreference](https://en.cppreference.com/w/cpp/utility/optional/operator*): until C++26, not run here); a Rust `Option` cannot be used as the value.
+`strchr` returns `NULL` when there's no `=`, and `eq + 1` then does arithmetic on null. ASan reported a read at address `0x1`. C++'s `std::optional` is the same idea, but `*o` on an empty one is undefined behaviour ([cppreference](https://en.cppreference.com/w/cpp/utility/optional/operator*): until C++26, not run here); a Rust `Option` can't be used as the value.
 
 Rust's `find` returns an `Option<usize>`. You must handle it, and `eq + 1` is E0369.
 
@@ -100,7 +102,7 @@ Why: absence is part of the type, so forgetting to check is a compile error. See
 
 ### 6. "Declare it first, put it in a header" (both)
 
-gcc 14 rejects a call to a function it has not seen ([GCC 14 porting guide](https://gcc.gnu.org/gcc-14/porting_to.html)), and g++ says `'square' was not declared in this scope`. Rust items can be used above their definition, and there are no prototypes, headers or include guards: `mod` names a node in a tree of code and does not paste text.
+gcc 14 rejects a call to a function it hasn't seen ([GCC 14 porting guide](https://gcc.gnu.org/gcc-14/porting_to.html)), and g++ says `'square' was not declared in this scope`. Rust items can be used above their definition, and there are no prototypes, headers or include guards: `mod` names a node in a tree of code and doesn't paste text.
 
 What you do have to write is `pub`. Items are private by default, so the `pub` keyword does the job of listing a function in a header (E0603 below).
 
@@ -128,7 +130,7 @@ Why: a reader sees which names can change by looking for `mut`. See [Frozen unle
 
 ### 8. "A macro or a template will do" (C for macros, C++ for templates)
 
-`MAX(i++, j)` pastes `i++` twice, so `i` ends at 7 and `m` is 6; gcc 14 said nothing. A C++ template is checked after the type is substituted, so the error for a `Point` with no `>` appears inside the function body, with "required from here" pointing back at the call.
+`MAX(i++, j)` pastes `i++` twice, so `i` ends at 7 and `m` is 6, and gcc 14 said nothing. A C++ template is checked after the type is substituted, so the error for a `Point` with no `>` appears inside the function body, with "required from here" pointing back at the call.
 
 Rust checks a generic body once, against its bound. Without `T: PartialOrd` the error (E0369) is at the definition, and an argument expression runs once: `i` and `m` are both 6.
 
@@ -139,7 +141,7 @@ Rust checks a generic body once, against its bound. Without `T: PartialOrd` the 
 
 <Session guide="for-c-cpp" run="generic" />
 
-Why: the bound is the contract. Reach for a macro when a generic function cannot do the job. See [Bounds: what `T` may do](/learn/generics/#bounds-what-t-may-do) and [Macros you'll read](/learn/reading-macros/).
+Why: the bound is the contract. Reach for a macro when a generic function can't do the job. See [Bounds: what `T` may do](/learn/generics/#bounds-what-t-may-do) and [Macros you'll read](/learn/reading-macros/).
 
 ### 9. "Integers convert and overflow quietly" (both)
 
@@ -174,7 +176,7 @@ Why: the failure is part of the return type, so the compiler warns a caller who 
 
 ## Idiom by idiom
 
-Every cell below is a line from a program that compiled and ran: `idioms.c`, `idioms.cpp` and `idioms.rs`, whose output follows the table.
+Your everyday C and C++ lines, in Rust. Every cell is a line from a program that compiled and ran: `idioms.c`, `idioms.cpp` and `idioms.rs`, whose output follows the table.
 
 | You write (C / C++) | In Rust | Read |
 | --- | --- | --- |

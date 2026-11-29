@@ -5,7 +5,11 @@ description: "Ten habits from C# that Rust answers differently, an idiom table, 
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-This page is for readers who write C# today. It does not teach Rust from the start: the [course](/learn/hello-world/) does that. It collects the places where a C# habit fails to compile, or does something different, in Rust. Each habit has a C# program and a Rust program, both run in this site's image. Each C# file is copied to `Program.cs` in the console template, with nullable reference types and implicit usings on, so diagnostics name that file; the SDK version is in the C# session of the [toolchain section](#toolchain-map). The Rust is 1.99.1.
+You write C# every day, so a lot of Rust will read like home: `var`, generic constraints, `switch` expressions, LINQ, `using`. The trouble starts with habits you don't notice you have. `var b = a;` doesn't make a second name. A `Task` hasn't started. A `struct` that copies isn't always safe to assign.
+
+This page is ten of those habits, each with a C# program and a Rust program, both run in this site's image, so you see exactly where Rust stops you. It isn't a Rust course from scratch; the [course](/learn/hello-world/) is.
+
+Each C# file was copied to `Program.cs` in the console template, with nullable reference types and implicit usings on, so diagnostics name that file. The SDK version is in the C# session of the [toolchain section](#toolchain-map); the Rust is 1.99.1.
 
 <Remember>In C# a variable of a class type holds a reference that the garbage collector keeps alive. In Rust a value has one owner, and the compiler checks every other name for it.</Remember>
 
@@ -23,23 +27,23 @@ This page is for readers who write C# today. It does not teach Rust from the sta
 
 ### 1. `var b = a;` makes a second name for the same object
 
-For a `class`, including `List<T>`, assignment copies the reference. Both names see every change:
+For a `class`, including `List<T>`, assignment copies the reference, so both names see every change:
 
 <Files guide="for-csharp" dir="cs" files={["Shares.cs"]} run="h1-cs" lang="csharp" />
 
-Rust moves the value. `a` is finished after `let mut b = a;`, and using it is an error:
+Rust moves the value. After `let mut b = a;`, `a` is finished, and using it is an error:
 
 <Files guide="for-csharp" dir="rust" files={["src/bin/moved.rs"]} run="h1-moved" />
 
-The `Vec` is freed when its single owner goes out of scope, with no collector to count names, so the compiler must know which name that is. To keep using `a` you copy (`a.clone()`, task 1 below) or borrow (`&a`, `&mut a`, habit 9). See [Ownership](/learn/ownership/) and [Copy or reference](/learn/copy-or-reference/).
+Why so strict? The `Vec` is freed when its single owner goes out of scope, with no collector to count names, so the compiler must know which name that is. To keep using `a` you copy (`a.clone()`, task 1 below) or borrow (`&a`, `&mut a`, habit 9). See [Ownership](/learn/ownership/) and [Copy or reference](/learn/copy-or-reference/).
 
 ### 2. A `struct` copies, so it is safe to assign
 
-A C# `struct` is copied on assignment, but only its own fields. A `List` inside it is a reference, and the copy shares it. The run prints `red 2` for the original, because the other copy's `Add` reached it:
+A C# `struct` is copied on assignment, but only its own fields. A `List` inside it is a reference, and the copy shares it. So the run prints `red 2` for the original: the other copy's `Add` reached it.
 
 <Files guide="for-csharp" dir="cs" files={["StructCopy.cs"]} run="h2-cs" lang="csharp" />
 
-Rust refuses it. `Copy` is only for types made of plain values, so a struct that owns a `Vec` cannot be `Copy`:
+Rust refuses that. `Copy` is only for types made of plain values, so a struct that owns a `Vec` can't be `Copy`:
 
 <Files guide="for-csharp" dir="rust" files={["src/bin/copy_vec.rs"]} run="h2-copy-vec" />
 
@@ -56,7 +60,13 @@ Rust has no struct/class split: every type holds its value, and a reference is s
 <Files guide="for-csharp" dir="rust" files={["src/bin/shapes.rs"]} run="h3-shapes" />
 </div>
 
-Rust has no inheritance of fields or methods. The Rust Book says there is "no way to define a struct that inherits the parent struct's fields and method implementations without using a macro" ([chapter 18.1](https://doc.rust-lang.org/book/ch18-01-what-is-oo.html)). A trait is an interface that can carry default methods, such as `describe` above, and a type opts in with its own `impl` block. `Vec<Box<dyn Shape>>` is the `Shape[]`. Data you would put in a base class becomes a field holding another struct. See [Traits](/learn/traits/) and [Trait objects](/learn/trait-objects/).
+Rust has no inheritance of fields or methods. The Rust Book puts it flatly: there is "no way to define a struct that inherits the parent struct's fields and method implementations without using a macro" ([chapter 18.1](https://doc.rust-lang.org/book/ch18-01-what-is-oo.html)). Instead:
+
+- A trait is an interface that can carry default methods, such as `describe` above, and a type opts in with its own `impl` block.
+- `Vec<Box<dyn Shape>>` is the `Shape[]`.
+- Data you'd put in a base class becomes a field holding another struct.
+
+See [Traits](/learn/traits/) and [Trait objects](/learn/trait-objects/).
 
 ### 4. `string?` and a warning
 
@@ -64,7 +74,7 @@ With nullable reference types on, C# warns about the dereference below and, by d
 
 <Files guide="for-csharp" dir="cs" files={["Nullable.cs"]} run="h4-cs" lang="csharp" />
 
-`WarningsAsErrors` turns the warning into an error; the template does not set it:
+`WarningsAsErrors` turns the warning into an error, but the template doesn't set it:
 
 <Session guide="for-csharp" run="h4-strict" />
 
@@ -72,7 +82,7 @@ In Rust the maybe-missing value is a different type, `Option<&str>`, and it has 
 
 <Files guide="for-csharp" dir="rust" files={["src/bin/option_missing.rs"]} run="h4-option-missing" />
 
-`match`, `if let`, `unwrap_or` and `?` are the ways through. Rows 2 to 4 of the [idiom table](#idiom-by-idiom) run `unwrap_or`, `map` and `if let`; habit 5 runs `?`. See [Option](/learn/option/).
+`match`, `if let`, `unwrap_or` and `?` are your ways through. Rows 2 to 4 of the [idiom table](#idiom-by-idiom) run `unwrap_or`, `map` and `if let`; habit 5 runs `?`. See [Option](/learn/option/).
 
 ### 5. Exceptions
 
@@ -84,11 +94,11 @@ A Rust function that can fail returns a `Result`, and `?` hands the error up to 
 
 <Files guide="for-csharp" dir="rust" files={["src/bin/parse.rs"]} run="h5-parse" />
 
-The `Err` is in the return type, so the caller sees it in the signature, which `Double` above cannot do.
+The `Err` is in the return type, so the caller sees it in the signature, which `Double` above can't offer.
 
 ### 6. LINQ: lazy, and reusable
 
-LINQ is lazy, and so are Rust iterators: nothing prints until the end of the chain asks. The difference is what a query object is. A LINQ query over a re-enumerable source such as this `Range` restarts the whole chain on each terminal call, so `Count()` checks from 1 again:
+LINQ is lazy, and so are Rust iterators: nothing prints until the end of the chain asks. The surprise is what a query object *is*. A LINQ query over a re-enumerable source such as this `Range` restarts the whole chain on each terminal call, so `Count()` checks from 1 again:
 
 <Files guide="for-csharp" dir="cs" files={["Linq.cs"]} run="h6-cs" lang="csharp" />
 
@@ -104,7 +114,7 @@ To walk the items twice, `collect` them into a `Vec` or build the chain again. S
 
 ### 7. A `Task` has already started
 
-A C# `async` method runs up to its first `await` that has to wait before the call returns. `saving` is printed before `called Save`:
+A C# `async` method runs up to its first `await` that has to wait before the call returns, so `saving` prints before `called Save`:
 
 <div class="lr-compare">
 <Files guide="for-csharp" dir="cs" files={["Hot.cs"]} run="h7-cs" lang="csharp" />
@@ -122,11 +132,11 @@ A Rust `async fn` returns a future, a value that does nothing until something po
 <Files guide="for-csharp" dir="rust" files={["src/bin/drop.rs"]} run="h8-drop" />
 </div>
 
-In Rust a value runs its `Drop` when its owner goes out of scope, in reverse order of declaration, whether or not you thought of it. A leaked `Rc` cycle is the exception ([Smart pointers](/learn/smart-pointers/)). See [Common traits](/learn/common-traits/) for `Drop`.
+In Rust a value runs its `Drop` when its owner goes out of scope, in reverse order of declaration, whether or not you remembered. A leaked `Rc` cycle is the exception ([Smart pointers](/learn/smart-pointers/)). See [Common traits](/learn/common-traits/) for `Drop`.
 
 ### 9. Changing a list while you loop over it
 
-C# lets `foreach` and `Add` compile. The list changes under the loop, and the check happens at run time, after one item was added:
+C# lets `foreach` and `Add` compile. The list changes under the loop, and the check only happens at run time, after one item was added:
 
 <Files guide="for-csharp" dir="cs" files={["Grow.cs"]} run="h9-cs" lang="csharp" />
 
@@ -158,7 +168,7 @@ See [Generics](/learn/generics/).
 
 ## Idiom by idiom
 
-Both programs below print one numbered line per row. The C# file is on the left and the Rust file on the right, and every cell in the table is a line from one of them. Rows 8 and 9 use `SortedDictionary` and `BTreeMap`, and row 10 `BTreeMap`, so the output order is fixed; `Dictionary` and `HashMap` are the unsorted pair.
+Your everyday C# lines, in Rust. Every cell is a line from one of the two programs below the table, which print one numbered line per row. Rows 8 and 9 use `SortedDictionary` and `BTreeMap`, and row 10 `BTreeMap`, so the output order is fixed; `Dictionary` and `HashMap` are the unsorted pair.
 
 | # | You write in C# | In Rust |
 | --- | --- | --- |
@@ -190,7 +200,7 @@ What the run shows beyond the spelling:
 - **Row 6** needs `&&v` because `iter()` yields references and `filter` borrows each item again.
 - **Row 13**: `derive(PartialEq, Clone)` gives the `==` and `clone` a `record` writes for you; you list what you want ([Common traits](/learn/common-traits/)). `..p1` fills the other fields from `p1`.
 - **Row 14**: `Length` counts UTF-16 units, so `"a😀"` is 3 in C#. Rust's `chars().count()` gives 2 for it and 5 for `héllo`; `len()` is bytes and gives 6 for `héllo` ([Strings](/learn/strings/)).
-- **Row 15**: C# `lock` guards whatever you write inside the braces. In Rust the `Mutex` owns the data, so you cannot touch it without the lock ([Shared state](/learn/shared-state/)).
+- **Row 15**: C# `lock` guards whatever you write inside the braces. In Rust the `Mutex` owns the data, so you can't touch it without the lock ([Shared state](/learn/shared-state/)).
 - **Row 16**: Rust has no properties. A `pub` field is read and written directly; to keep control, keep the field private and write `fn age(&self)` and `fn set_age(&mut self, ...)` ([Methods](/learn/methods/)).
 
 ## Toolchain map
@@ -211,7 +221,7 @@ The Rust commands, run in this page's project:
 
 <Session guide="for-csharp" run="tools-rs" />
 
-The same jobs in C#. The last step needs the network (NuGet restore); only its last three lines are shown, a warning is switched off with `-p:NoWarn=NETSDK1188`, and the duration changes:
+The same jobs in C#. The last step needs the network (NuGet restore). Only its last three lines are shown, a warning is switched off with `-p:NoWarn=NETSDK1188`, and the duration changes:
 
 <Session guide="for-csharp" run="tools-cs" />
 
