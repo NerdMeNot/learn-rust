@@ -1,12 +1,12 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs come from Linux on 64-bit ARM, Rust 1.99.1, edition 2024.
+A closure is a function written inline as `|parameters| body`, with no name, that can use the variables around it ([the syntax](/learn/declarations-types/) is covered earlier). It's a value: store it, pass it, return it, put it in a struct. Types are usually inferred from the first use.
 
-A closure is a function written inline as `|parameters| body`, with no name, that can use the variables around it ([the syntax](/learn/declarations-types/) is covered earlier). It is a value: store it, pass it, return it, put it in a struct. Types are usually inferred from the first use.
+You've written closures in other languages. The new part is that every variable a closure touches is a borrow or a move, and the compiler checks it like any other.
 
 ## What a closure captures
 
-Using a variable from outside is called **capturing** it. Rust picks the least it can get away with, from what the body does:
+Using a variable from outside is called **capturing** it. Rust picks the least it can get away with, based on what the body does:
 
 <Snippet file="capture-modes.rs" />
 
@@ -16,7 +16,9 @@ Using a variable from outside is called **capturing** it. Rust picks the least i
 | changes `count` | a mutable reference, `&mut count` | `FnMut`, `FnOnce` | not touch it at all |
 | moves `name` out (`drop(name)` takes a value and ends it) | the value itself | `FnOnce` | not use it: it was moved in |
 
-These are the ordinary rules of [borrowing](/learn/borrowing/), [mutable borrows](/learn/mutable-borrows/) and [ownership](/learn/ownership/). The closure is a value that holds the references, so the borrow lasts as long as the closure is *used*. Calling `inc` changes what it holds, so the variable that holds it must be `mut`. (`Implements` is [explained below](#fn-fnmut-and-fnonce).) Each row has its error:
+Nothing new here: these are the ordinary rules of [borrowing](/learn/borrowing/), [mutable borrows](/learn/mutable-borrows/) and [ownership](/learn/ownership/). The closure is a value that holds the references, so the borrow lasts as long as the closure is *used*. Calling `inc` changes what it holds, so the variable that holds it must be `mut`. (`Implements` is [explained below](#fn-fnmut-and-fnonce).)
+
+Break each row's rule and you get its error:
 
 <Snippet file="sees-later.fail.rs" />
 
@@ -41,13 +43,15 @@ Reading `count` after the last call to `inc`, as the first program does, is fine
   caption="A closure that holds a copy does not see later changes to the original, and the original does not see the closure's."
 />
 
-A `String` is moved in, so the outside loses it. `move` does not make a closure run once: this one only reads its `String`.
+A `String` is moved in, so the outside loses it. (`move` doesn't make a closure run once: this one only reads its `String`.)
 
 <Snippet file="move-string.rs" />
 
 <Snippet file="move-use.fail.rs" />
 
-A garbage-collected language keeps a captured variable alive as long as any closure uses it. Rust has no collector and frees a function's locals when it returns, so a closure that outlives its function must own what it uses. That is what `move` is for. A thread started with `thread::spawn` may outlive the function that started it, so it cannot borrow that function's locals ([Threads](/learn/threads/)):
+So why would you ever want `move`? A garbage-collected language keeps a captured variable alive as long as any closure uses it. Rust has no collector and frees a function's locals when it returns, so a closure that outlives its function must own what it uses. That's what `move` is for.
+
+The common case is a thread. One started with `thread::spawn` may outlive the function that started it, so it can't borrow that function's locals ([Threads](/learn/threads/)):
 
 <Snippet file="spawn-no-move.fail.rs" />
 
@@ -57,7 +61,13 @@ The same error appears when a function returns a closure ([below](#returning-clo
 
 ## Fn, FnMut and FnOnce
 
-The compiler gives every closure some of three **traits** (a trait is a named ability; [traits](/learn/traits/) comes later), as the table's third column shows. `Fn` can be called many times, even through a shared reference; `FnMut` many times from a `mut` variable; `FnOnce` once. Which a closure gets depends on what its body does with what it captured, not on `move`.
+When a function takes a closure, it has to say how it will call it: often, or once? That's what these three are. The compiler gives every closure some of three **traits** (a trait is a named ability; [traits](/learn/traits/) comes later), as the table's third column shows:
+
+- `Fn` can be called many times, even through a shared reference.
+- `FnMut` can be called many times from a `mut` variable.
+- `FnOnce` can be called once.
+
+Which a closure gets depends on what its body does with what it captured, not on `move`.
 
 You write the traits on the function that receives the closure, as the kind it accepts (`impl Fn()` means "any closure of that kind"; [below](#passing-a-closure-to-a-function) has the details):
 
@@ -83,7 +93,11 @@ A function that asks for `Fn` rejects closures that change or give away what the
 
 <Snippet file="ptr-capture.fail.rs" />
 
-Ask for the most permissive trait that does the job: `FnOnce` accepts every closure in the table above, `FnMut` all but those that give captures away, `Fn` only those that just read. Ask for `FnOnce` if you call it once, `FnMut` if you call it several times (and declare the parameter `mut f`), and `Fn` if you must call it through a shared reference, such as `&self`.
+Which should your function ask for? The most permissive one that does the job. `FnOnce` accepts every closure in the table above, `FnMut` all but those that give captures away, `Fn` only those that just read. So:
+
+- `FnOnce` if you call it once.
+- `FnMut` if you call it several times (and declare the parameter `mut f`).
+- `Fn` if you must call it through a shared reference, such as `&self`.
 
 A closure passed by value moves into the function; one that owns a `String` is not `Copy`:
 
@@ -107,7 +121,12 @@ Each call to `make_counter` makes a closure with its own `count`. `impl Fn` name
 
 <Snippet file="two-closures.fail.rs" />
 
-The fix is `Box<dyn Fn(...)>`, as `pick` does. `Box<T>` is an owned pointer to a value on the heap ([Smart pointers](/learn/smart-pointers/)). `dyn Fn(i32, i32) -> i32` means "some closure with this signature, found at run time" ([trait objects](/learn/trait-objects/)). One type then holds any closure of that shape, which a `Vec` of different closures also needs. A stored boxed closure must own what it uses, written `'static` ([lifetimes](/learn/lifetimes/)); the `registry` exercise meets it.
+The fix is `Box<dyn Fn(...)>`, as `pick` does:
+
+- `Box<T>` is an owned pointer to a value on the heap ([Smart pointers](/learn/smart-pointers/)).
+- `dyn Fn(i32, i32) -> i32` means "some closure with this signature, found at run time" ([trait objects](/learn/trait-objects/)).
+
+One type then holds any closure of that shape, which a `Vec` of different closures also needs. A stored boxed closure must own what it uses, written `'static` ([lifetimes](/learn/lifetimes/)); the `registry` exercise meets it.
 
 Closures that capture nothing are the exception. Each coerces to a `fn` pointer, so they can share a type:
 
@@ -139,7 +158,7 @@ In a loop, each pass has its own `i`, which ends with the pass, so the closure m
 
 <Snippet file="infer-once.fail.rs" />
 
-**It cannot call itself by name.** The name `factorial` does not exist until the `let` is finished, and the closure has no name of its own. Write a recursive helper as a nested `fn`, which can see its own name and captures nothing:
+**It can't call itself by name.** The name `factorial` doesn't exist until the `let` is finished, and the closure has no name of its own. Write a recursive helper as a nested `fn`, which can see its own name and captures nothing:
 
 <Snippet file="recursion.fail.rs" />
 
@@ -170,7 +189,7 @@ A closure also delays work. `unwrap_or(x)` computes `x` before the call, whether
 | a function that takes a callback | the trait that matches how you call it (above) |
 | one closure in a struct; several different ones | a type parameter limited to `Fn(..)`; `Box<dyn Fn(..)>` in a `Vec` |
 
-When the compiler complains about a closure, the message points at the capture (`x` is borrowed here, value moved into closure here) and usually offers `move` or `FnMut`. Read which variable it names first: `move` on a closure that should share a counter gives it a private copy.
+When the compiler complains about a closure, the message points at the capture (`x` is borrowed here, value moved into closure here) and usually offers `move` or `FnMut`. Check which variable it names before you take the advice: `move` on a closure that should share a counter gives it a private copy.
 
 ## Your closures in Rust
 
@@ -197,7 +216,7 @@ A Go closure can also outlive its function, because the garbage collector keeps 
 
 Rust has no collector, so the same function needs `move` and `impl FnMut() -> u32` ([returning closures](#returning-closures)). A `go func() { count++ }()` is a data race in Go and a compile error in Rust ([Threads](/learn/threads/)).
 
-Go's loop variable changed in Go 1.22. The `go` line in the module's `go.mod` decides which behaviour you get (a file run without a `go.mod` uses the compiler's own version, so it gets the new one). This program builds the same code in two modules:
+Go's loop variable changed in Go 1.22, and the `go` line in the module's `go.mod` decides which behaviour you get. (A file run without a `go.mod` uses the compiler's own version, so it gets the new one.) This program builds the same code in two modules:
 
 <Snippet file="loopvar-gomod.go" />
 
@@ -257,7 +276,9 @@ Rust has no shared loop counter to trip over: the closure borrows (and the compi
 | `def inc(): global count; count += 1` (`nonlocal` in a nested function) | `let mut inc = \|\| count += 1;`: no `global`/`nonlocal` declaration, but the closure variable is `mut` |
 | `sorted(people, key=lambda p: p.age)` | `people.sort_by_key(\|p\| p.age)`; a key that borrows fails ([below](#closures-in-the-standard-library)) |
 
-Python makes you say `global` or `nonlocal` to change a captured variable; Rust makes you say `mut`. Both languages capture the **variable**, so a closure sees later changes, and keep it alive as long as the closure lives; Rust has no garbage collector, so a closure that outlives its function must own what it uses (`move`). Python loops are the one real surprise:
+Python makes you say `global` or `nonlocal` to change a captured variable; Rust makes you say `mut`. Both languages capture the **variable**, so a closure sees later changes, and keep it alive as long as the closure lives. Rust has no garbage collector, so a closure that outlives its function must own what it uses (`move`).
+
+Python loops are the one real surprise:
 
 <ForLang only="python">
 
@@ -350,9 +371,11 @@ Every closure expression has its own type, even two identical ones, which is why
 
 ## Captures are exact
 
-A closure captures the part of a variable it names. `p.name` borrows the field `name`, and the other fields stay free. This applies from the 2021 edition on (the runner builds edition 2024); in the 2018 edition `p.score += 5` below is an error (E0506). The [Edition Guide](https://doc.rust-lang.org/edition-guide/rust-2021/disjoint-capture-in-closures.html) describes the change.
+A closure captures the part of a variable it names. `p.name` borrows the field `name`, and the other fields stay free:
 
 <Snippet file="disjoint.rs" />
+
+This applies from the 2021 edition on (the runner builds edition 2024); in the 2018 edition `p.score += 5` above is an error (E0506). The [Edition Guide](https://doc.rust-lang.org/edition-guide/rust-2021/disjoint-capture-in-closures.html) describes the change.
 
 Calling a method on the variable names all of it, because the method takes `&self`:
 
@@ -360,11 +383,15 @@ Calling a method on the variable names all of it, because the method takes `&sel
 
 ## Generic, dyn, or fn pointer
 
-An `impl Fn` or `F: Fn` parameter is filled in with the closure's own type, so the compiler knows which code each call runs ([generics](/learn/generics/)). A `dyn Fn` value is a pointer to the closure plus a pointer to a table of its methods, and a call goes through the table, so the compiler cannot always see which code runs (an optimised build sometimes can). The sizes show the two pointers; a `fn` pointer is one:
+An `impl Fn` or `F: Fn` parameter is filled in with the closure's own type, so the compiler knows which code each call runs ([generics](/learn/generics/)).
+
+A `dyn Fn` value is a pointer to the closure plus a pointer to a table of its methods. A call goes through the table, so the compiler can't always see which code runs (an optimised build sometimes can). The sizes show the two pointers; a `fn` pointer is one:
 
 <Snippet file="dyn-sizes.rs" />
 
 Reach for `dyn` when you store closures of different types together or choose one at run time; otherwise prefer `impl Fn`. No timings are claimed here: measure your own case.
+
+Outputs come from Linux on 64-bit ARM, Rust 1.99.1, edition 2024.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

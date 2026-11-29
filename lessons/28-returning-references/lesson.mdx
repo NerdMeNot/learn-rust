@@ -2,19 +2,19 @@
 
 ## The problem: a reference to something that is gone
 
-A function that returns a reference hands its caller an address. The caller uses that address after the function has finished, so whatever sits there has to still exist. Values made inside a function are dropped at its closing `}` (the [ownership lesson](/learn/ownership/) showed when). So this cannot work:
+A function that returns a reference hands its caller an address. The caller uses that address after the function has finished, so whatever sits there has to still exist. But values made inside a function are dropped at its closing `}` (the [ownership lesson](/learn/ownership/) showed when). So this can't work:
 
 <Snippet file="local-ref.fail.rs" />
 
-E0515 says the function "returns a reference to data owned by the current function". `upper` is a `String` made inside `shout`. Its bytes are freed when `shout` returns, and `&upper` would point at freed memory. This is the rule from the [borrowing lesson](/learn/borrowing/#how-long-a-borrow-lasts) (E0597 there), applied across a function boundary.
+E0515 says the function "returns a reference to data owned by the current function". `upper` is a `String` made inside `shout`. Its bytes are freed when `shout` returns, so `&upper` would point at freed memory. It's the rule from the [borrowing lesson](/learn/borrowing/#how-long-a-borrow-lasts) (E0597 there), applied across a function boundary.
 
 A function with no references to borrow from at all gets a different error:
 
 <Snippet file="no-input.fail.rs" />
 
-E0106, "missing lifetime specifier". A **lifetime** is how long a reference stays valid; [the lifetimes lesson](/learn/lifetimes/) has the notation. In practice E0106 means: the compiler cannot find which value the returned reference points into. Here the `help:` says there is "no value for it to be borrowed from", and offers two ways out. Both come up below.
+E0106, "missing lifetime specifier". A **lifetime** is how long a reference stays valid; [the lifetimes lesson](/learn/lifetimes/) has the notation. In practice E0106 means the compiler can't find which value the returned reference points into. Here the `help:` says there is "no value for it to be borrowed from", and offers two ways out. Both come up below.
 
-So a returned reference can point into one of the function's arguments, or at something that lasts for the whole run. A result that is neither is returned as an owned value. There are three ways to get a result out.
+So a returned reference can point into one of the function's arguments, or at something that lasts for the whole run. Anything else has to come back as an owned value. That leaves three ways to get a result out.
 
 ## Fix 1: return an owned value
 
@@ -31,7 +31,7 @@ If the function makes something new, return it. The caller then owns it, and it 
   caption="Returning `upper` moved its three fields (pointer, length, capacity) to the caller. The four bytes did not move: the buffer's address inside and outside the function is the same."
 />
 
-Returning the `String` did not copy the text. The cost was the allocation `to_uppercase` made: the function allocated, whether or not the caller needed its own copy. For text a function builds, such as `format!` output or a converted string, it is the natural choice.
+Returning the `String` didn't copy the text. The cost was the allocation `to_uppercase` made: the function allocated, whether or not the caller needed its own copy. For text a function builds, such as `format!` output or a converted string, it's the natural choice.
 
 ## Fix 2: return a reference into an input
 
@@ -50,13 +50,13 @@ If the result is a piece of something the caller passed in, return a reference t
   caption="Both results are an address and a length inside the one buffer that `text` owns."
 />
 
-The signature `fn first_word(text: &str) -> &str` does not say what the result borrows from, and it does not need to. With exactly one lifetime in the parameters (a `&str` or a `&[String]` has one; a `&[&str]` has two), the compiler fills in the obvious: the result borrows from it. This is called **lifetime elision**; the [lifetimes lesson](/learn/lifetimes/) gives the rules.
+The signature `fn first_word(text: &str) -> &str` doesn't say what the result borrows from, and it doesn't need to. With exactly one lifetime in the parameters (a `&str` or a `&[String]` has one; a `&[&str]` has two), the compiler fills in the obvious: the result borrows from it. This is called **lifetime elision**; the [lifetimes lesson](/learn/lifetimes/) gives the rules.
 
-The price is that the result keeps the input borrowed for as long as the result is used. That is what stops it dangling:
+The price: the result keeps the input borrowed for as long as the result is used. That's what stops it dangling:
 
 <Snippet file="input-changed.fail.rs" />
 
-E0502: `text.clear()` needs to change `text` while `w` still points into it. The fixes are the ones from the [mutable borrows lesson](/learn/mutable-borrows/): finish with `w` first, or copy it into a `String` of its own (`w.to_owned()`) before changing `text`. Copying at the point where you need it to outlive the input is Fix 1 again, done by the caller.
+E0502: `text.clear()` needs to change `text` while `w` still points into it. The fixes are the ones from the [mutable borrows lesson](/learn/mutable-borrows/): finish with `w` first, or copy it into a `String` of its own (`w.to_owned()`) before changing `text`. (Copying at the point where you need it to outlive the input is Fix 1 again, done by the caller.)
 
 ## Fix 3: let the caller supply the buffer
 
@@ -64,9 +64,17 @@ A function that runs in a loop may not want to allocate a new `String` on every 
 
 <Snippet file="buffer.rs" />
 
-The one `String::with_capacity(64)` served all three calls: in this run the buffer's address was the same afterwards and the capacity was still 64 (`clear` empties a `String` but keeps its capacity). The standard library uses this shape, for example in [`Read::read_to_string`](https://doc.rust-lang.org/std/io/trait.Read.html#method.read_to_string), which appends to a `String` the caller provides. The cost is a clumsier signature: the caller must create the buffer. Reach for it when you have a loop and a reason to avoid allocating, not by default.
+The one `String::with_capacity(64)` served all three calls: in this run the buffer's address was the same afterwards and the capacity was still 64 (`clear` empties a `String` but keeps its capacity). The standard library uses this shape, for example in [`Read::read_to_string`](https://doc.rust-lang.org/std/io/trait.Read.html#method.read_to_string), which appends to a `String` the caller provides.
 
-**Choosing.** Made inside the function: Fix 1. A piece of an input: Fix 2. Appending to something the caller already has, in a loop: Fix 3. When unsure, start with the owned value, which is the easiest for callers, and change to a reference when you see a reason, such as a big piece of an input you would otherwise copy.
+The cost is a clumsier signature: the caller must create the buffer. Reach for it when you have a loop and a reason to avoid allocating, not by default.
+
+**Choosing:**
+
+- Made inside the function: Fix 1.
+- A piece of an input: Fix 2.
+- Appending to something the caller already has, in a loop: Fix 3.
+
+When unsure, start with the owned value, which is the easiest for callers. Change to a reference when you see a reason, such as a big piece of an input you'd otherwise copy.
 
 ## A lookup that may find nothing
 
@@ -86,11 +94,11 @@ A string literal's text is stored in the program itself, so it stays valid for a
 
 <Snippet file="static-item.rs" />
 
-The `help:` for E0106 above suggests `'static` too, with the warning that it is uncommon unless you are "returning a borrowed value from a `const` or a `static`". Its other suggestion is an owned `String`.
+The `help:` for E0106 above suggests `'static` too, with the warning that it's uncommon unless you are "returning a borrowed value from a `const` or a `static`". Its other suggestion is an owned `String`.
 
 ## Two inputs: the compiler asks which one
 
-Elision is a fixed rule, so you can predict it:
+So what happens when there are two references coming in? Elision is a fixed rule, so you can predict it:
 
 | Signature | The result borrows from | Compiles? |
 |---|---|---|
@@ -106,11 +114,11 @@ Two reference parameters leave the compiler unable to choose:
 
 <Snippet file="two-inputs.fail.rs" />
 
-"The signature does not say whether it is borrowed from `a` or `b`". We know the result is one of them, but a caller needs to know how long it stays valid. The help shows the fix, which names a lifetime `'a` and puts it on both inputs and the output:
+"The signature does not say whether it is borrowed from `a` or `b`". You know the result is one of them, but a caller needs to know how long it stays valid. The help shows the fix, which names a lifetime `'a` and puts it on both inputs and the output:
 
 <Snippet file="two-inputs-fixed.rs" />
 
-Read `'a` here as "the result comes from one of the inputs, so use it only while both are alive". What `'a` means and what it can and cannot do is the job of [the lifetimes lesson](/learn/lifetimes/). The alternatives are to return an owned `String` (Fix 1) or to restructure so there is one source.
+Read `'a` here as "the result comes from one of the inputs, so use it only while both are alive". What `'a` means and what it can and can't do is the job of [the lifetimes lesson](/learn/lifetimes/). The alternatives are to return an owned `String` (Fix 1) or to restructure so there's one source.
 
 In the method row the result is tied to `self`, even when other references are passed in. Methods are a very common source of borrowed results (`fn name(&self) -> &str`), and this rule keeps most of those signatures free of lifetime marks.
 
@@ -122,7 +130,9 @@ Does the compiler need the annotation when the body is obvious? This function re
 
 <Snippet file="body-is-fine.fail.rs" />
 
-It is still E0106. Each function is checked against the signatures of the others, not their bodies (the [borrowing lesson](/learn/borrowing/#what-the-compiler-is-checking) says why). A caller must know what the result is tied to without reading the body, and the body can change later while the signature, and every call, keeps compiling. Elision is the compiler writing the signature for you where there is only one reasonable answer. Where there are two, you decide.
+It's still E0106. Each function is checked against the signatures of the others, not their bodies (the [borrowing lesson](/learn/borrowing/#what-the-compiler-is-checking) says why). A caller must know what the result is tied to without reading the body, and the body can change later while the signature, and every call, keeps compiling.
+
+Elision is the compiler writing the signature for you where there's only one reasonable answer. Where there are two, you decide.
 
 ## Returning a `&mut`
 
@@ -137,7 +147,9 @@ The returned `&mut` keeps `scores` borrowed, even for reading, until its last us
 ## Compared with where you come from
 
 <ForLang only="go">
-Go allows `return &s` for a local `s` (the gotcha above ran it). The Go FAQ says where a variable lives does not change the program's meaning: each variable exists as long as something refers to it ([Go FAQ](https://go.dev/doc/faq#stack_or_heap)). Rust has no collector to keep it alive, so you choose one of the three fixes. When several parts of a program must keep one value alive, that is shared ownership (`Arc<T>`, in the [shared state lesson](/learn/shared-state/)), not a reference.
+Go allows `return &s` for a local `s` (the gotcha above ran it). The Go FAQ says where a variable lives doesn't change the program's meaning: each variable exists as long as something refers to it ([Go FAQ](https://go.dev/doc/faq#stack_or_heap)). Rust has no collector to keep it alive, so you choose one of the three fixes.
+
+When several parts of a program must keep one value alive, that's shared ownership (`Arc<T>`, in the [shared state lesson](/learn/shared-state/)), not a reference.
 
 Returning a piece of the input is normal in Go too, and its hazard is `append`:
 
@@ -236,11 +248,13 @@ In Rust, `&xs[..2]` is the view and `xs[..2].to_vec()` is the copy. Rust's rule 
 </ForLang>
 
 <ForLang only="c cpp">
-In C a function that returns `char *` does not say, in its type, whether the pointer is into an input, a static buffer or new memory. The three functions here have the same return type and three different promises:
+In C a function that returns `char *` doesn't say, in its type, whether the pointer is into an input, a static buffer or new memory. The three functions here have the same return type and three different promises:
 
 <Snippet file="same-type.c" />
 
-`free` is right for one of them and a bug for the other two. Rust puts the promise in the type: `String` is owned, `&str` is borrowed, `&'static str` lasts for the run. Fix 3 is the `snprintf(buf, n, ...)` shape you already use (in C++, `void f(std::string& out)`), except that a `String` grows where `snprintf` stops at `n`.
+`free` is right for one of them and a bug for the other two. Rust puts the promise in the type: `String` is owned, `&str` is borrowed, `&'static str` lasts for the run.
+
+Fix 3 is the `snprintf(buf, n, ...)` shape you already use (in C++, `void f(std::string& out)`), except that a `String` grows where `snprintf` stops at `n`.
 </ForLang>
 
 <ForLang only="cpp">
@@ -248,7 +262,9 @@ Returning a `String` is a move: three words are copied (the diagram in Fix 1) an
 
 <Snippet file="by-value.cpp" />
 
-In Rust a move is defined that way, not an optimisation. The borrowed forms are where C++ has no check. `std::string_view` is the closest relative of `&str` (`std::span<const T>` of `&[T]`): a pointer and a length into someone else's characters. Here the view outlives the temporary string it was taken from. The runner builds with `-Wall -Wextra`, and g++ 14 prints no warning:
+In Rust a move is defined that way, not an optimisation.
+
+The borrowed forms are where C++ has no check. `std::string_view` is the closest relative of `&str` (`std::span<const T>` of `&[T]`): a pointer and a length into someone else's characters. Here the view outlives the temporary string it was taken from. The runner builds with `-Wall -Wextra`, and g++ 14 prints no warning:
 
 <Snippet file="dangling-view.cpp" />
 
@@ -264,7 +280,9 @@ The same shape in Rust is a compile error, E0716, because the borrow checker see
 
 <Snippet file="max-temp.cpp" />
 
-The `'a` in the Rust signature is what tells the compiler, and the caller, that the result is only valid while both inputs are. The getter `const T& get() const` is `fn get(&self) -> &T`, the method row of the elision table: the result is tied to `self`. The gotcha above shows the other case, returning a reference to a local.
+The `'a` in the Rust signature is what tells the compiler, and the caller, that the result is only valid while both inputs are.
+
+The getter `const T& get() const` is `fn get(&self) -> &T`, the method row of the elision table: the result is tied to `self`. The gotcha above shows the other case, returning a reference to a local.
 </ForLang>
 
 <p class="lr-layer" id="layer-practice">Practice</p>

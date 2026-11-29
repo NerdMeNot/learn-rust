@@ -1,28 +1,36 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1, edition 2024 (the language version a project's `Cargo.toml` selects). This page is the reference: [Splitting code into files](/start/files-and-modules/) is the step-by-step guide, and [Reading signatures](/learn/reading-signatures/#paths-use-pub-and-mod) shows the path forms and `pub`.
+Two surprises wait for everyone new to Rust's modules. Drop a new `.rs` file into `src/` and the compiler ignores it until a `mod` line names it. And everything you write is private until you say otherwise, fields included.
 
-Three words, defined once. A **module** (`mod`) is a named group of items that hides whatever you do not mark `pub`: a namespace and also the privacy boundary. A **crate** is one unit of compilation, a program or a library, made of a tree of modules. A Cargo **package** is a `Cargo.toml` with one or more crates beside it. Your language uses "package" and "module" for other things; the blocks at the end say which is which.
+This page is the reference: [Splitting code into files](/start/files-and-modules/) is the step-by-step guide, and [Reading signatures](/learn/reading-signatures/#paths-use-pub-and-mod) shows the path forms and `pub`. First, three words your language probably uses for other things:
+
+- A **module** (`mod`) is a named group of items that hides whatever you don't mark `pub`: a namespace and also the privacy boundary.
+- A **crate** is one unit of compilation, a program or a library, made of a tree of modules.
+- A Cargo **package** is a `Cargo.toml` with one or more crates beside it.
+
+The blocks at the end say which of your words matches which.
 
 ## Modules, inline and in files
 
 The top of the module tree is the **crate root**: `src/main.rs` for a program, `src/lib.rs` for a library. You can write a module inline, as the first program on this page does with `mod shop { ... }`, or in its own file with `mod shop;`, which makes the compiler read `shop.rs`.
 
-Inside a crate, `mod` is how a source file joins the program (`include!` can paste one in, rarely: case 11). `use` only gives a path a shorter name and loads nothing. This program builds eleven small projects with `cargo check` and prints each file's `mod` lines and the verdict:
+Inside a crate, `mod` is how a source file joins the program (`include!` can paste one in, rarely: case 11). `use` only gives a path a shorter name and loads nothing.
+
+Where does the compiler look for the file? This program builds eleven small projects with `cargo check` and prints each file's `mod` lines and the verdict:
 
 <Snippet file="lookup.rs" />
 
 - A `mod a;` in the root finds `src/a.rs` or `src/a/mod.rs` (cases 1 and 2). Having both is E0761 (3), having neither is E0583 (4).
 - A module declared inside `a` looks in a folder named after `a`: `src/a/b.rs`, whether `a` is `a.rs` or `a/mod.rs` (5, 6). A file beside `a.rs` is the wrong place (7).
 - An inline module nests the folder too (8).
-- A file no `mod` names is never compiled (9). It was not valid Rust and nothing complained.
-- `mod a;` twice is E0428 (10): `mod` names one node of a tree, it does not paste text.
+- A file no `mod` names is never compiled (9). It wasn't valid Rust and nothing complained.
+- `mod a;` twice is E0428 (10): `mod` names one node of a tree, it doesn't paste text.
 
 The Book calls `a.rs` the most idiomatic style and `mod.rs` the older one, still supported; mixing them "might be confusing". Either way, the module tree is written down in `mod` lines, not discovered from the folders.
 
 ## Private by default
 
-Everything is private unless marked. A private item can be used in the module that holds it and in every module inside that one, and nowhere else (the [Reference](https://doc.rust-lang.org/reference/visibility-and-privacy.html) says so). `pub` widens that, and the forms in the middle name how far:
+Everything is private unless marked. A private item can be used in the module that holds it and in every module inside that one, and nowhere else (the [Reference](https://doc.rust-lang.org/reference/visibility-and-privacy.html) says so). `pub` widens that, and the forms in the middle say how far:
 
 | Written | Visible in |
 |---|---|
@@ -32,21 +40,21 @@ Everything is private unless marked. A private item can be used in the module th
 | `pub(crate)` | the whole crate |
 | `pub` | everywhere the path to it is visible, other crates included |
 
-This program checks the table instead of asserting it. The function `f` lives in `outer::mid::a`. For each row it compiles a small library with a call to `f` from each place and reports what the compiler said. `child` is a module inside `a`, `sibling` is `mid::b`, `cousin` is `outer::cousin`:
+Don't take the table on trust. The function `f` lives in `outer::mid::a`, and for each row this program compiles a small library with a call to `f` from each place and reports what the compiler said. `child` is a module inside `a`, `sibling` is `mid::b`, `cousin` is `outer::cousin`:
 
 <Snippet file="visibility-matrix.rs" />
 
 The `pub(super)` and `pub(in crate::outer)` rows differ at `cousin`, which is inside `outer` but not inside `mid`. `pub(crate)` stops at the crate boundary.
 
-`pub` is not enough if a module on the way is private: a public item is reachable from outside only if all its ancestor modules are too. `shop::rules::bulk_discount` needs both `rules` and the function to be visible:
+A common head-scratcher: you marked the function `pub` and it's still refused. `pub` isn't enough if a module on the way is private; a public item is reachable from outside only if all its ancestor modules are too. `shop::rules::bulk_discount` needs both `rules` and the function to be visible:
 
 <Snippet file="private-module.fail.rs" />
 
-A rule of thumb: start private, widen to `pub(crate)` when a sibling needs it, and mark `pub` only the crate's interface. A `pub` item is a promise to every caller; a private one can be renamed or removed.
+A rule of thumb: start private, widen to `pub(crate)` when a sibling needs it, and mark `pub` only the crate's interface. A `pub` item is a promise to every caller; a private one you can rename or remove.
 
 ### Fields and variants
 
-A struct's fields are private by default, one by one. A private field and a constructor let a module keep a promise, here "no `Account` has a negative balance":
+Why would you want private fields? Because a private field and a constructor let a module keep a promise, here "no `Account` has a negative balance". A struct's fields are private by default, one by one:
 
 <Snippet file="fields.rs" />
 
@@ -66,11 +74,13 @@ Enum variants are different: they take the visibility of the enum. A `pub enum` 
 
 ## Re-exports
 
-`pub use` makes an item reachable under a second path. The item is the same item; a library uses this to keep its file layout private and present a flat interface.
+Your files are laid out one way, and you want users to see a simpler one. `pub use` makes an item reachable under a second path. It's the same item; a library uses this to keep its file layout private and present a flat interface.
 
 <Snippet file="reexport.rs" />
 
-`a` is typed with the long path and built with the short name `Circle`; `b` is typed with the short path. Moving `a` into `b` compiles only because both paths name one type. The Reference notes that when `implementation` is private and `api` is re-exported, outside crates may use `api::f` but not `implementation::api::f`.
+`a` is typed with the long path and built with the short name `Circle`; `b` is typed with the short path. Moving `a` into `b` compiles only because both paths name one type.
+
+The Reference notes that when `implementation` is private and `api` is re-exported, outside crates may use `api::f` but not `implementation::api::f`.
 
 ## Globs and the prelude
 
@@ -86,7 +96,7 @@ The **prelude** is a short list of names every module gets without writing `use`
 
 <Snippet file="prelude.rs" />
 
-The [std docs](https://doc.rust-lang.org/std/prelude/index.html) list these and more, and say which edition added `TryFrom`, `TryInto` and `FromIterator` (2021) and `Future` (2024). Collections, `Rc`, `Arc`, the formatting traits and everything in `fmt` and `io` need a `use`:
+The [std docs](https://doc.rust-lang.org/std/prelude/index.html) list these and more, and say which edition added `TryFrom`, `TryInto` and `FromIterator` (2021) and `Future` (2024). Collections, `Rc`, `Arc`, the formatting traits and everything in `fmt` and `io` need a `use`, which is why you keep writing `use std::collections::HashMap;`:
 
 <Snippet file="prelude-missing.fail.rs" />
 
@@ -102,11 +112,11 @@ A **workspace** groups several packages that share a `Cargo.lock` and a `target/
 
 ## Tests live in a child module
 
-The convention is a `tests` module at the bottom of the file, compiled only when testing. Because it is a child module, it can see its parent's private items, and `use super::*;` brings them in:
+How do tests reach private functions? The convention is a `tests` module at the bottom of the file, compiled only when testing. Because it's a child module, it can see its parent's private items, and `use super::*;` brings them in:
 
 <Snippet file="tests.rs" />
 
-`#[cfg(test)]` says "compile this only for tests" ([attributes](/learn/macros-attributes-naming/)). Files in the `tests/` folder are separate crates, so they see only what is `pub` (E0603 above). Broken test code does not stop a normal `cargo build` (the last runs).
+`#[cfg(test)]` says "compile this only for tests" ([attributes](/learn/macros-attributes-naming/)). Files in the `tests/` folder are separate crates, so they see only what is `pub` (E0603 above). Broken test code doesn't stop a normal `cargo build` (the last runs).
 
 <p class="lr-layer" id="layer-deeper">Going deeper</p>
 
@@ -120,7 +130,9 @@ This differs from a class-based `private`. If you want a type to protect a field
 
 ## A public signature should not name a private type
 
-A `pub` function that returns a type nobody outside can name is usually a slip: callers can hold the value but not write its type. The lint `private_interfaces` (a warning you can turn into an error) catches it; this program sets it to `deny`. In a program no other crate can call in, so the compiler measures the function's reach as `pub(crate)`: there `pub` and `pub(crate)` come to the same thing, and the difference starts with a library.
+A `pub` function that returns a type nobody outside can name is usually a slip: callers can hold the value but not write its type. The lint `private_interfaces` (a warning you can turn into an error) catches it; this program sets it to `deny`.
+
+In a program no other crate can call in, so the compiler measures the function's reach as `pub(crate)`: there `pub` and `pub(crate)` come to the same thing, and the difference starts with a library.
 
 <Snippet file="private-type.fail.rs" />
 
@@ -140,7 +152,9 @@ Packages may not, and so neither may their crates. Cargo refuses a dependency cy
 
 <ForLang only="go">
 
-A Go package is two things at once: the unit of privacy (in Rust, the module) and the unit of compilation (the crate). Rust separates them, which is why Go refuses an import cycle between packages (case 3) while Rust allows one between modules of a crate. A Go file joins its package by sitting in the folder (case 1); in Rust only a `mod` line adds a file (case 9 above). `go.mod` and `Cargo.toml` both name the project and list its dependencies.
+A Go package is two things at once: the unit of privacy (in Rust, the module) and the unit of compilation (the crate). Rust separates them, which is why Go refuses an import cycle between packages (case 3) while Rust allows one between modules of a crate.
+
+A Go file joins its package by sitting in the folder (case 1); in Rust only a `mod` line adds a file (case 9 above). `go.mod` and `Cargo.toml` both name the project and list its dependencies.
 
 | | Go | Rust |
 |---|---|---|
@@ -160,7 +174,10 @@ Case 2 is the refusal from another package, 3 the import cycle, 4 and 5 the `int
 
 <ForLang only="java kotlin csharp">
 
-Two words need care. A Rust module is a namespace like a Java package or a C# namespace, but it is also the privacy boundary, which a Kotlin package or C# namespace is not (the runs below show it). What Java calls a module (`module-info.java`), Kotlin a module and C# an assembly is a Rust crate. A Cargo package is your project file's job (`pom.xml`, Gradle, `.csproj`).
+Two words need care:
+
+- A Rust module is a namespace like a Java package or a C# namespace, but it's also the privacy boundary, which a Kotlin package or C# namespace is not (the runs below show it).
+- What Java calls a module (`module-info.java`), Kotlin a module and C# an assembly is a Rust crate. A Cargo package is your project file's job (`pom.xml`, Gradle, `.csproj`).
 
 | | Rust | Java | Kotlin | C# |
 |---|---|---|---|---|
@@ -171,7 +188,7 @@ Two words need care. A Rust module is a namespace like a Java package or a C# na
 | everywhere | `pub` | `public` | the default | `public` |
 | whole crate only | `pub(crate)` | `module-info.java` `exports` picks the packages other modules see | `internal` | `internal` |
 
-`pub` is not quite `public`: a `pub` item in a private module is unreachable from outside, like Java's case 5 below (a public class in a package its module does not export). There is no row for `protected`: Rust has no inheritance, so modules and crates alone set the reach.
+`pub` isn't quite `public`: a `pub` item in a private module is unreachable from outside, like Java's case 5 below (a public class in a package its module doesn't export). There's no row for `protected`: Rust has no inheritance, so modules and crates alone set the reach.
 
 A nested `mod` is not a nested class. In Java the outer class can read its nested class's private members (the gotcha at the top runs). In Rust the inner module reads the outer one's private items, but the outer cannot read the inner's:
 
@@ -201,13 +218,17 @@ Case 1: a package does not widen access, so another file of the same package is 
 
 <Snippet file="visibility.cs" />
 
-Case 4: neither a class in the same namespace nor an outer class can read a private member, so a namespace only groups names, and (as in Rust) an outer class cannot read its nested class's private member. Case 2: an `internal` member and a top-level type with no modifier (also `internal`) are refused from another assembly. Case 3: `InternalsVisibleTo` lets a friend project in, which is how a C# test project reaches `internal` code; in Rust the child `tests` module sees private items, and the `tests/` folder sees only `pub`.
+- Case 4: neither a class in the same namespace nor an outer class can read a private member, so a namespace only groups names, and (as in Rust) an outer class can't read its nested class's private member.
+- Case 2: an `internal` member and a top-level type with no modifier (also `internal`) are refused from another assembly.
+- Case 3: `InternalsVisibleTo` lets a friend project in, which is how a C# test project reaches `internal` code. In Rust the child `tests` module sees private items, and the `tests/` folder sees only `pub`.
 
 </ForLang>
 
 <ForLang only="python typescript">
 
-"Package" and "module" already mean something to you. In Python a module is a file and a package a folder with `__init__.py` (or what you `pip install`); in TypeScript a module is a file with an `import` or `export`, and a package is the npm unit. In Rust a module is a `mod` item, not a file, and the unit you publish and depend on is a crate (what crates.io lists).
+"Package" and "module" already mean something to you. In Python a module is a file and a package a folder with `__init__.py` (or what you `pip install`); in TypeScript a module is a file with an `import` or `export`, and a package is the npm unit.
+
+In Rust a module is a `mod` item, not a file, and the unit you publish and depend on is a crate (what crates.io lists).
 
 | You write | In Rust |
 |---|---|
@@ -229,7 +250,11 @@ Python modules are found by name, and importing runs the file. Privacy is a conv
 
 <Snippet file="modules.py" />
 
-Case 1 reaches a `_name` and nothing stops it. Case 2: `import *` skips underscore names (the [tutorial](https://docs.python.org/3/tutorial/modules.html) says so); case 3: `__all__` is the list `import *` uses, and case 5: it refuses nothing else. Case 4: an import runs the file. Case 6: a cycle of `from ... import` fails, while the same cycle with `import` works (7). Case 8: `__init__.py` re-exporting a name is `pub use`.
+- Case 1 reaches a `_name` and nothing stops it.
+- Case 2: `import *` skips underscore names (the [tutorial](https://docs.python.org/3/tutorial/modules.html) says so); case 3: `__all__` is the list `import *` uses, and case 5: it refuses nothing else.
+- Case 4: an import runs the file.
+- Case 6: a cycle of `from ... import` fails, while the same cycle with `import` works (7).
+- Case 8: `__init__.py` re-exporting a name is `pub use`.
 
 A Rust module file holds items, not statements, so a call at the top level is refused ([Hello World](/learn/hello-world/)); a module-level constant is a `const` or `static` ([Variables](/learn/variables/)).
 
@@ -253,7 +278,9 @@ The linker knows a function by its bare name, so two non-static definitions of `
 
 <Snippet file="same-name.rs" />
 
-A crate is the translation unit: the compiler gets the root file and follows every `mod`, so `mod` files are not compiled one by one like `.c` files ([Reference](https://doc.rust-lang.org/reference/crates-and-source-files.html)). Rust's `static` is a global variable that lives for the whole program ([Variables](/learn/variables/)), not a visibility keyword; privacy is the lack of `pub`. The nearest thing to `pub(crate)` is a function declared in an internal header and left out of the public one.
+A crate is the translation unit: the compiler gets the root file and follows every `mod`, so `mod` files aren't compiled one by one like `.c` files ([Reference](https://doc.rust-lang.org/reference/crates-and-source-files.html)).
+
+Rust's `static` is a global variable that lives for the whole program ([Variables](/learn/variables/)), not a visibility keyword; privacy is the lack of `pub`. The nearest thing to `pub(crate)` is a function declared in an internal header and left out of the public one.
 
 </ForLang>
 
@@ -272,6 +299,8 @@ C++ has `static` too. An unnamed namespace does the same job (case 1), and C++20
 <Snippet file="files.cpp" />
 
 </ForLang>
+
+Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1, edition 2024 (the language version a project's `Cargo.toml` selects).
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

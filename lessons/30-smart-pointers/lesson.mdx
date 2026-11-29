@@ -1,10 +1,16 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1, built in debug mode.
-
 ## What makes a pointer smart
 
-A reference (`&T`) borrows a value that someone else owns. A **smart pointer** is a struct that owns the data it points to, usually on the heap; implements `Deref`, so `*p` and `p.method()` reach the data; and implements `Drop`, so the data is cleaned up when the pointer goes out of scope. [Common traits](/learn/common-traits/#deref-one-reference-becomes-another) teaches `Deref` and `Drop`; this page uses them.
+One owner, and borrows that end in time: that rule covers most code. This page is for the rest. A type that contains itself. Two parts of a program that both own one value. A cache you need to update behind `&self`. Each has a standard type, and they're all built the same way.
+
+A reference (`&T`) borrows a value that someone else owns. A **smart pointer** is a struct that:
+
+- owns the data it points to, usually on the heap;
+- implements `Deref`, so `*p` and `p.method()` reach the data;
+- implements `Drop`, so the data is cleaned up when the pointer goes out of scope.
+
+[Common traits](/learn/common-traits/#deref-one-reference-becomes-another) teaches `Deref` and `Drop`; this page uses them.
 
 <Snippet file="three-things.rs" />
 
@@ -12,8 +18,8 @@ A reference (`&T`) borrows a value that someone else owns. A **smart pointer** i
 
 - `Box<T>`: one owner, the value on the heap.
 - `Rc<T>`: several owners, counted. Read-only.
-- `Cell<T>` and `RefCell<T>` change a value through a shared reference. They are not pointers: only the guards `RefCell::borrow` returns deref.
-- `Weak<T>` is a link that does not count as an owner. It does not deref: you `upgrade()` it to an `Rc` first (`check-no-deref.fail.rs`).
+- `Cell<T>` and `RefCell<T>` change a value through a shared reference. They aren't pointers: only the guards `RefCell::borrow` returns deref.
+- `Weak<T>` is a link that doesn't count as an owner. It doesn't deref: you `upgrade()` it to an `Rc` first (`check-no-deref.fail.rs`).
 
 Because `Box` and `Rc` implement `Deref`, you rarely write the `*`. A method of the value works on the pointer, and a `&Box<String>` or `&Rc<String>` is accepted where a `&str` is wanted:
 
@@ -23,7 +29,7 @@ Because `Box` and `Rc` implement `Deref`, you rarely write the `*`. A method of 
 
 [Ownership](/learn/ownership/#boxt-one-value-on-the-heap) introduced `Box::new` and two reasons to use it. Here is the first with numbers, and a third.
 
-**A type that contains itself.** An expression tree holds expressions. Written directly, the compiler cannot give `Expr` a size:
+**A type that contains itself.** An expression tree holds expressions. Written directly, the compiler can't give `Expr` a size:
 
 <Snippet file="recursive.fail.rs" />
 
@@ -67,7 +73,7 @@ A chain of boxes is also freed by a chain of calls: dropping a box drops its nod
 
 <Snippet file="long-list.panic.rs" />
 
-This is a debug build. Compiled by hand with `rustc -O` in the same image it overflowed too, but this runner builds debug only, so no release run is shown. The first exercise fixes it. For `Box<dyn Shape>`, see [Trait objects](/learn/trait-objects/).
+The first exercise fixes it. (This is a debug build. Compiled by hand with `rustc -O` in the same image it overflowed too, but this runner builds debug only, so no release run is shown.) For `Box<dyn Shape>`, see [Trait objects](/learn/trait-objects/).
 
 ## `Rc<T>`: several owners
 
@@ -79,7 +85,7 @@ This is a debug build. Compiled by hand with `rustc -O` in the same image it ove
 - `(*a).clone()` is the other thing, a new `Vec` with its own buffer.
 - `Rc::get_mut` gives a `&mut` only while there is no other `Rc` or `Weak` (`check-get-mut-weak.rs`).
 
-An `Rc` hands out only shared references, so the gotcha near the top is an error: `a.hits += 1` needs a `&mut`. A lone `Rc` is read-only too (`check-rc-single.fail.rs`): the compiler cannot see the count, which changes at run time. Moving the value out is refused as well, which `Box` allowed (`check-table.rs`):
+The catch: an `Rc` hands out only shared references, so the gotcha near the top is an error, because `a.hits += 1` needs a `&mut`. A lone `Rc` is read-only too (`check-rc-single.fail.rs`): the compiler can't see the count, which changes at run time. Moving the value out is refused as well, which `Box` allowed (`check-table.rs`):
 
 <Snippet file="rc-move-out.fail.rs" />
 
@@ -87,27 +93,31 @@ You can also stop sharing before a change. `Rc::make_mut` gives a `&mut`, and if
 
 <Snippet file="make-mut.rs" />
 
-`theirs` kept the old `Vec` and `mine` got its own. Once alone, `mine` changed in place (`same allocation: true`). It needs `T: Clone` and copies the whole value the first time, so it suits data read by many and rarely changed. If owners must see each other's changes, `RefCell` is next.
+`theirs` kept the old `Vec` and `mine` got its own. Once alone, `mine` changed in place (`same allocation: true`). It needs `T: Clone` and copies the whole value the first time, so it suits data read by many and rarely changed.
+
+If owners must see each other's changes, you need `RefCell`, next.
 
 ## `Cell` and `RefCell`: change it through a shared reference
 
-[Mutable borrows](/learn/mutable-borrows/#the-rule-one-writer-or-any-number-of-readers) gave the rule: any number of readers, or one writer. **Interior mutability** keeps the rule and checks it at run time, in types that change their contents through `&self`.
+[Mutable borrows](/learn/mutable-borrows/#the-rule-one-writer-or-any-number-of-readers) gave the rule: any number of readers, or one writer. Sometimes you know a change is safe but the compiler can't see it. **Interior mutability** keeps the rule and checks it at run time, in types that change their contents through `&self`.
 
 `Cell<T>` never lends a reference into its value. `get` copies out, `set` and `replace` put a new one in. That needs no bookkeeping, and `Cell<u32>` is 4 bytes:
 
 <Snippet file="cell.rs" />
 
-`get` needs `T: Copy`: on a `Cell<String>` it is a compile error, and you `replace` or `take` instead.
+`get` needs `T: Copy`: on a `Cell<String>` it's a compile error, and you `replace` or `take` instead.
 
 `RefCell<T>` lends references, and counts the loans. `borrow()` and `borrow_mut()` return guards, and the loan lasts until the guard is dropped:
 
 <Snippet file="refcell-basics.rs" />
 
-The counter costs space: `RefCell<()>` is 8 bytes, a `RefCell<Vec<i32>>` is 32, the 24-byte `Vec` plus that counter. `try_borrow_mut` gives `Err(BorrowMutError)` rather than a panic. The unchecked version compiles, and fails when it runs:
+The counter costs space: `RefCell<()>` is 8 bytes, a `RefCell<Vec<i32>>` is 32, the 24-byte `Vec` plus that counter.
+
+Break the rule and you find out when the program runs. The unchecked version compiles, and fails when it runs (`try_borrow_mut` gives `Err(BorrowMutError)` rather than a panic):
 
 <Snippet file="refcell-panic.panic.rs" />
 
-That is the trade: a violation is a panic at run time, where `&mut` makes it a compile error. Use them where the program is correct but the compiler cannot see why, such as a cache behind `&self` (the memo exercise).
+That's the trade: a violation is a panic at run time, where `&mut` makes it a compile error. Use them where the program is correct but the compiler can't see why, such as a cache behind `&self` (the memo exercise).
 
 ## `Rc<RefCell<T>>`: shared and changeable
 
@@ -126,13 +136,19 @@ Put the two together and every owner can change the value, one at a time. Closur
   caption="Three owners, one Vec. The closures really live in the boxes of `listeners`; their pointers are drawn here beside the variable. The counts and the borrow flag sit beside the Vec. A RefCell<Vec<String>> is 32 bytes: the flag and the 24-byte Vec. The order of the cells is not promised."
 />
 
-**When will you write this?** Less often than tutorials suggest, so ask first who the one owner is. A function that needs the data for a while takes `&` or `&mut`; an ID or an index often replaces a second owner (Ownership's [advice](/learn/ownership/#when-ownership-feels-like-a-fight)); parts that report results can send them on a [channel](/learn/channels/). `Rc<RefCell<T>>` is right when the sharing is part of the program's shape:
+**When will you write this?** Less often than tutorials suggest, so ask first who the one owner is:
+
+- A function that needs the data for a while takes `&` or `&mut`.
+- An ID or an index often replaces a second owner (Ownership's [advice](/learn/ownership/#when-ownership-feels-like-a-fight)).
+- Parts that report results can send them on a [channel](/learn/channels/).
+
+`Rc<RefCell<T>>` is right when the sharing is part of the program's shape:
 
 - closures or callbacks that each change the same state, as above ([Closures](/learn/closures/));
 - a tree or graph whose nodes point back (the next sections);
 - a test double that records the calls made to it while the code under test owns it.
 
-Its costs: **mistakes become panics**, such as a `borrow()` held across a call that writes:
+It has costs. First, **mistakes become panics**, such as a `borrow()` held across a call that writes:
 
 <Snippet file="held-borrow.panic.rs" />
 
@@ -140,7 +156,7 @@ Finish the read first, as here:
 
 <Snippet file="held-borrow-fixed.rs" />
 
-It works on **one thread only** (below), and **ownership is no longer visible in the types**. The [borrow checker](/learn/borrow-checker/) lesson shows how to restructure.
+Second, it works on **one thread only** (below). Third, **ownership is no longer visible in the types**. The [borrow checker](/learn/borrow-checker/) lesson shows how to restructure.
 
 ## Passing an `Rc` around
 
@@ -152,11 +168,13 @@ A function that only reads takes a `&Config`; `&Rc<Config>` derefs to it. Take a
 
 ## Cycles and `Weak<T>`
 
-Cycles are not exotic: a child that holds its parent, a doubly linked list. Two `Rc`s that own each other never reach zero. This program makes one, with a `Drop` that prints:
+Counting has one blind spot. Cycles aren't exotic: a child that holds its parent, a doubly linked list. Two `Rc`s that own each other never reach zero. This program makes one, with a `Drop` that prints:
 
 <Snippet file="cycle-leak.rs" />
 
-No `drop` line appears. The nodes are unreachable from the program, and still alive (`upgrade` found one). Leaking is allowed, and nothing reclaims a cycle. A `Weak<T>` is a link that does not count as an owner. `upgrade()` gives `Some(Rc<T>)` while the value lives, and `None` after. A parent owns its children; a child points back with a `Weak`:
+No `drop` line appears. The nodes are unreachable from the program, and still alive (`upgrade` found one). Leaking is allowed, and nothing reclaims a cycle.
+
+The fix is a `Weak<T>`, a link that doesn't count as an owner. `upgrade()` gives `Some(Rc<T>)` while the value lives, and `None` after. A parent owns its children; a child points back with a `Weak`:
 
 <Snippet file="weak-fix.rs" />
 
@@ -181,11 +199,13 @@ An `Rc` updates its count without protection, so two threads could corrupt it. T
 
 <Snippet file="rc-thread.fail.rs" />
 
-`Send` marks the types that may move to another thread ([Reading signatures](/learn/reading-signatures/#threadspawn-three-bounds-at-once); the trait is in [Send and Sync](/learn/send-sync/)). `Arc<T>` is the same API with an atomic count. `thread::spawn` runs a closure on a new thread and `join` waits for it ([Threads](/learn/threads/)):
+`Send` marks the types that may move to another thread ([Reading signatures](/learn/reading-signatures/#threadspawn-three-bounds-at-once); the trait is in [Send and Sync](/learn/send-sync/)). The fix is `Arc<T>`: the same API with an atomic count. `thread::spawn` runs a closure on a new thread and `join` waits for it ([Threads](/learn/threads/)):
 
 <Snippet file="arc-thread.rs" />
 
-A `RefCell<i32>` can move to another thread, but two threads cannot share one: `Sync` marks types that may be shared, and `RefCell` lacks it. The thread-safe `Rc<RefCell<T>>` is `Arc<Mutex<T>>` ([Shared state](/learn/shared-state/)). A `Mutex<T>` is a lock that owns the data it guards, with one writer at a time. A second thread that asks while it is held waits its turn (`check-mutex-wait.rs`). The same thread asking twice does not get a `RefCell`-style panic you can rely on: the [`lock` docs](https://doc.rust-lang.org/std/sync/struct.Mutex.html#method.lock) say it might deadlock.
+A `RefCell<i32>` can move to another thread, but two threads can't share one: `Sync` marks types that may be shared, and `RefCell` lacks it. The thread-safe `Rc<RefCell<T>>` is `Arc<Mutex<T>>` ([Shared state](/learn/shared-state/)).
+
+A `Mutex<T>` is a lock that owns the data it guards, with one writer at a time. A second thread that asks while it's held waits its turn (`check-mutex-wait.rs`). The same thread asking twice doesn't get a `RefCell`-style panic you can rely on: the [`lock` docs](https://doc.rust-lang.org/std/sync/struct.Mutex.html#method.lock) say it might deadlock.
 
 ## Which one?
 
@@ -214,7 +234,7 @@ In your language an object (in Go, a pointer) is already shared by assignment, a
 </ForLang>
 
 <ForLang only="go">
-Go has no owning pointer types: `*T` is a plain pointer, and the collector frees what is unreachable. `defer` runs at the end of a function; `Drop` when the value's scope ends, which can be earlier. Go 1.24 added a `weak` package ([release notes](https://go.dev/doc/go1.24)). The collector reclaims a cycle:
+Go has no owning pointer types: `*T` is a plain pointer, and the collector frees what is unreachable. `defer` runs at the end of a function; `Drop` runs when the value's scope ends, which can be earlier. Go 1.24 added a `weak` package ([release notes](https://go.dev/doc/go1.24)). The collector reclaims a cycle:
 
 <Snippet file="cycle.go" />
 
@@ -230,9 +250,11 @@ Go has no owning pointer types: `*T` is a plain pointer, and the collector frees
 </ForLang>
 
 <ForLang only="java kotlin csharp">
-Your collector reclaims a cycle by itself, so you never need `WeakReference` for that. Each program below builds a cycle, keeps one weak reference, and collects. `System.gc()` is a request, so Java and Kotlin ask up to twenty times; .NET's `GC.Collect()` forces a blocking collection, but the cycle must be unreachable first, hence `NoInlining`.
+Your collector reclaims a cycle by itself, so you never need `WeakReference` for that. Each program below builds a cycle, keeps one weak reference, and collects. (`System.gc()` is a request, so Java and Kotlin ask up to twenty times; .NET's `GC.Collect()` forces a blocking collection, but the cycle must be unreachable first, hence `NoInlining`.)
 
-`WeakReference` has the shape of `Weak`, not the timing: `get()` returns null only after a collection has run, while `upgrade()` returns `None` the instant the last `Rc` drops. `Weak` is for back-pointers; `WeakReference` is usually for caches. `WeakHashMap` and `SoftReference` have no std counterpart; the nearest is a `HashMap<K, Weak<V>>` whose dead entries you remove yourself.
+`WeakReference` has the shape of `Weak`, not the timing: `get()` returns null only after a collection has run, while `upgrade()` returns `None` the instant the last `Rc` drops. `Weak` is for back-pointers; `WeakReference` is usually for caches.
+
+`WeakHashMap` and `SoftReference` have no std counterpart; the nearest is a `HashMap<K, Weak<V>>` whose dead entries you remove yourself.
 </ForLang>
 
 <ForLang only="java">
@@ -278,7 +300,9 @@ CPython frees most objects as `Rc` does, by counting, and adds a cycle collector
 
 <Snippet file="cycle.py" />
 
-`lone` was freed the moment its count fell to zero. The pair waited for `gc.collect()`; Rust has no collector to wait for. `sys.getrefcount` reads one higher than `Rc::strong_count`, because passing the object adds a temporary reference, and `weakref.ref` works only on some objects, where `Weak<T>` takes any `T`:
+`lone` was freed the moment its count fell to zero. The pair waited for `gc.collect()`; Rust has no collector to wait for.
+
+Two smaller differences: `sys.getrefcount` reads one higher than `Rc::strong_count`, because passing the object adds a temporary reference, and `weakref.ref` works only on some objects, where `Weak<T>` takes any `T`:
 
 <Snippet file="refs.py" />
 
@@ -338,7 +362,9 @@ To be fair, a `unique_ptr<Node>` list crashes the same way when its head is free
 
 <Snippet file="unique-list.crash.cpp" />
 
-`std::shared_ptr` must be safe to copy from different threads ([cppreference](https://en.cppreference.com/w/cpp/memory/shared_ptr)), so its count is atomic in practice: that is `Arc`. The standard has no non-atomic shared pointer you can ask for. libstdc++ skips the atomics by itself while the process has one thread (it reads glibc's `__libc_single_threaded`; see [`atomicity.h`](https://github.com/gcc-mirror/gcc/blob/master/libstdc%2B%2B-v3/include/ext/atomicity.h)), and Boost has [`local_shared_ptr`](https://www.boost.org/doc/libs/release/libs/smart_ptr/doc/html/smart_ptr.html#local_shared_ptr). In C++ the cheap path is a run-time property of the process; Rust makes it a type, and an `Rc` cannot cross to another thread.
+`std::shared_ptr` must be safe to copy from different threads ([cppreference](https://en.cppreference.com/w/cpp/memory/shared_ptr)), so its count is atomic in practice: that's `Arc`. The standard has no non-atomic shared pointer you can ask for.
+
+libstdc++ skips the atomics by itself while the process has one thread (it reads glibc's `__libc_single_threaded`; see [`atomicity.h`](https://github.com/gcc-mirror/gcc/blob/master/libstdc%2B%2B-v3/include/ext/atomicity.h)), and Boost has [`local_shared_ptr`](https://www.boost.org/doc/libs/release/libs/smart_ptr/doc/html/smart_ptr.html#local_shared_ptr). In C++ the cheap path is a run-time property of the process; Rust makes it a type, and an `Rc` can't cross to another thread.
 
 `Rc<T>` is read-only; its counterpart is `shared_ptr<const T>`. C++ makes read-only sharing the opt-in, Rust the reverse:
 
@@ -375,6 +401,8 @@ A pointer to a `str`, a slice or a `dyn Trait` is two words ([Trait objects](/le
 <Snippet file="fat-pointers.rs" />
 
 `Rc<str>` is a shared string with no spare capacity. It suits text many owners read and nobody changes; cloning it copies no bytes. An `Rc<String>` points at a `String`, which points at its text; an `Rc<str>` holds the text itself.
+
+Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1, built in debug mode.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

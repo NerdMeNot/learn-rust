@@ -2,9 +2,11 @@
 
 ## When you write a lifetime
 
-A **lifetime** is how long a reference may be used: a region of the program, not a number, and it must fit inside the time the value it points at is alive ([Borrowing](/learn/borrowing/#how-long-a-borrow-lasts) showed where a region ends). The compiler works one out for every reference. You write one, like `'a`, only when a signature or a struct has to say which value a reference borrows from.
+`'a` looks like the scariest thing in Rust, and most of the time you never write it. Every reference you've used so far had a lifetime; the compiler just worked it out. This page is about the few places it can't, and what `'a` means when you see it.
 
-That is less often than the notation suggests. Code that keeps `String` and `Vec` in its structs writes few; parsers, tokenizers and other code that hands out pieces of its input write them every day. You will meet `'a`:
+A **lifetime** is how long a reference may be used: a region of the program, not a number, and it must fit inside the time the value it points at is alive ([Borrowing](/learn/borrowing/#how-long-a-borrow-lasts) showed where a region ends). You write one only when a signature or a struct has to say which value a reference borrows from.
+
+How often is that? Code that keeps `String` and `Vec` in its structs writes few; parsers, tokenizers and other code that hands out pieces of its input write them every day. You'll meet `'a`:
 
 - on a function with two or more reference inputs that returns a reference ([`longest`](#naming-a-lifetime-a));
 - on a struct that holds a reference, and on its methods that hand out pieces of it ([structs](#structs-that-hold-references));
@@ -22,16 +24,18 @@ In C++, "lifetime" usually means an object's: from construction to destruction. 
 
 `'a` ties `a`, `b` and the result together: the result may be used only while both inputs are alive. At each call the compiler picks the stretch where both arguments are valid ([the Book](https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html) explains the choice).
 
-**`'a` does not extend a lifetime.** The gotcha above has `'a` on every reference and still fails, because `s2` is dropped before `result` is used. The annotation describes how references relate. It cannot keep `s2` alive.
+**`'a` doesn't extend a lifetime.** This is the one idea to take away. The gotcha above has `'a` on every reference and still fails, because `s2` is dropped before `result` is used. The annotation describes how references relate. It can't keep `s2` alive.
 
 <ForLang only="c cpp">
-In C and C++ the contract of `longest` lives in a comment: the signature returns a pointer or reference and does not say into which argument. With the shorter string as `s1`, the gotcha programs read freed memory, and AddressSanitizer says so:
+In C and C++ the contract of `longest` lives in a comment: the signature returns a pointer or reference and doesn't say into which argument. With the shorter string as `s1`, the gotcha programs read freed memory, and AddressSanitizer says so:
 
 <Snippet file="longest-short.crash.asan.c" />
 
 <Snippet file="longest-short.crash.asan.cpp" />
 
-Compilers catch only some shapes. The runner's g++ 14 and Apple clang 21 (run by hand, outside the runner) both compile the two programs above with `-Wall -Wextra` and no warning. Clang does warn about a `std::string_view` made from a temporary (`-Wdangling-gsl`), and it has an opt-in attribute, `[[clang::lifetimebound]]`, that marks a result as borrowing from a parameter and warns when a temporary is passed for it. `'a` is that annotation made mandatory, checked on every call, and able to say *which* parameter.
+Compilers catch only some shapes. The runner's g++ 14 and Apple clang 21 (run by hand, outside the runner) both compile the two programs above with `-Wall -Wextra` and no warning.
+
+Clang does warn about a `std::string_view` made from a temporary (`-Wdangling-gsl`), and it has an opt-in attribute, `[[clang::lifetimebound]]`, that marks a result as borrowing from a parameter and warns when a temporary is passed for it. `'a` is that annotation made mandatory, checked on every call, and able to say *which* parameter.
 </ForLang>
 
 | Written | Reads as |
@@ -43,11 +47,11 @@ Compilers catch only some shapes. The runner's g++ 14 and Apple clang 21 (run by
 | `Parser<'_>` | `'_`: some lifetime, and I do not need its name |
 | `&'static str` | a reference valid for the whole run of the program |
 
-To read a signature that has `'a`, find the lifetime on the result and look for the same name on the inputs. Those are the values the caller must keep alive while it uses the result.
+**How to read a signature that has `'a`:** find the lifetime on the result and look for the same name on the inputs. Those are the values the caller must keep alive while it uses the result.
 
 ## Leaving them out: the elision rules
 
-You wrote `fn first_word(text: &str) -> &str` in earlier lessons with no `'a`. The compiler fills the lifetimes in by three rules ([the Reference](https://doc.rust-lang.org/reference/lifetime-elision.html) states them), applied in this order to a function signature:
+You wrote `fn first_word(text: &str) -> &str` in earlier lessons with no `'a`. Why did that work? The compiler fills the lifetimes in by three rules ([the Reference](https://doc.rust-lang.org/reference/lifetime-elision.html) states them), applied in this order to a function signature:
 
 | Rule | Example | The compiler reads |
 |---|---|---|
@@ -59,7 +63,9 @@ You wrote `fn first_word(text: &str) -> &str` in earlier lessons with no `'a`. T
 
 Each function appears twice, as you write it and as the compiler reads it, and they behave the same. `skip` and `prefix` are dropped while `result` and `label` are still in use, which compiles because rules 1 and 3 keep those inputs out of the result's lifetime.
 
-With two reference inputs and no `self`, no rule gives the output a lifetime, and you must write one. That is E0106, the error [Returning references](/learn/returning-references/#two-inputs-the-compiler-asks-which-one) walks through, with a table of which signatures compile. Its `help:` suggests the same `'a` on every reference, which is right for `longest`. It is the wrong fix when the result comes from only one input. Here the result comes from `text`, and tying it to `skip` as well makes the caller keep `skip` alive:
+With two reference inputs and no `self`, no rule gives the output a lifetime, and you must write one. That's E0106, the error [Returning references](/learn/returning-references/#two-inputs-the-compiler-asks-which-one) walks through, with a table of which signatures compile.
+
+Careful with its `help:`. It suggests the same `'a` on every reference, which is right for `longest` but wrong when the result comes from only one input. Here the result comes from `text`, and tying it to `skip` as well makes the caller keep `skip` alive:
 
 <Snippet file="tail-shared.fail.rs" />
 
@@ -73,7 +79,7 @@ This error has no code. The `help:` is the fix: name the parameter's lifetime an
 
 ## Structs that hold references
 
-A struct field that is a reference needs a lifetime parameter, because the compiler cannot guess it ([Structs](/learn/structs/) showed the error). The struct then cannot outlive the text its field points into:
+A struct field that is a reference needs a lifetime parameter, because the compiler can't guess it ([Structs](/learn/structs/) showed the error). The struct then can't outlive the text its field points into:
 
 <Snippet file="excerpt.rs" />
 
@@ -95,13 +101,13 @@ Methods repeat the name. `impl<'a> Parser<'a>` declares `'a` once and uses it in
 
 <Snippet file="parser.rs" />
 
-The word is `Option<&'a str>`: it borrows from the text, not from the parser. So `a` is still valid after the second call, which needs `&mut parser` again. Leave the `'a` off the result and rule 3 ties it to `&mut self` instead:
+The word is `Option<&'a str>`: it borrows from the text, not from the parser. So `a` is still valid after the second call, which needs `&mut parser` again. Leave the `'a` off the result and rule 3 ties it to `&mut self` instead, and the second call fails:
 
 <Snippet file="parser-elided.fail.rs" />
 
 Both versions have the same body. The only difference is which lifetime the signature promises. A method that hands out pieces of the borrowed data should say `'a` for them.
 
-When you do not need the name, `'_` says "some lifetime": `impl Parser<'_>`, `fn describe(parser: &Parser<'_>)`, and `Formatter<'_>` in the signatures you meet in std. It is the other lifetime that needs no declaration.
+When you don't need the name, `'_` says "some lifetime": `impl Parser<'_>`, `fn describe(parser: &Parser<'_>)`, and `Formatter<'_>` in the signatures you meet in std. It's the other lifetime that needs no declaration.
 
 <Snippet file="anonymous.rs" />
 
@@ -112,13 +118,17 @@ Rule 2 counts lifetimes, not references. `&Parser` has two, the borrow itself an
 Writing `fn rest<'a>(parser: &Parser<'a>) -> &'a str` says the piece comes from the text the parser holds.
 
 <ForLang only="go">
-A Go `Parser` holds a `string`, and `strings.Cut` hands back views into it, as a Rust `&str` is. Nothing can dangle, because the garbage collector keeps the whole text alive while any piece is reachable, even a small piece of a big text ([Returning references](/learn/returning-references/#compared-with-where-you-come-from) has the Go side). Rust has no collector, so the signature names the owner. The first two calls of `parser.rs`:
+A Go `Parser` holds a `string`, and `strings.Cut` hands back views into it, as a Rust `&str` is. Nothing can dangle, because the garbage collector keeps the whole text alive while any piece is reachable, even a small piece of a big text ([Returning references](/learn/returning-references/#compared-with-where-you-come-from) has the Go side).
+
+Rust has no collector, so the signature names the owner. The first two calls of `parser.rs`:
 
 <Snippet file="parser.go" />
 </ForLang>
 
 <ForLang only="java kotlin csharp python typescript">
-Your languages have this parser too, with no annotation, because in them a piece is a new object: `substring`, `Substring` and a Python slice each return a new string for a piece, so there is no link to the text to get wrong. A Rust `&str` is a view into the original bytes, so it has to say which text it views. These programs print the first two calls of `parser.rs`, and whether a second parser returns the same object:
+So why don't your languages need this? In them a piece is a new object: `substring`, `Substring` and a Python slice each return a new string for a piece, so there's no link to the text to get wrong. A Rust `&str` is a view into the original bytes, so it has to say which text it views.
+
+These programs print the first two calls of `parser.rs`, and whether a second parser returns the same object:
 </ForLang>
 
 <ForLang only="java">
@@ -152,7 +162,7 @@ In TypeScript a string is a value: your code cannot tell whether a slice shares 
 <Snippet file="static.rs" />
 
 - **A reference valid for the whole run**, `&'static str`. A string literal is one ([Returning references](/learn/returning-references/#string-literals-and-static-items) shows it, and the other ways to get one).
-- **A bound**, `T: 'static`: "`T` holds no borrow that could end early". An owned `String` satisfies it. It does not mean the value lives forever: `Noisy` was dropped when `consume` returned. A reference to a local does not satisfy it:
+- **A bound**, `T: 'static`: "`T` holds no borrow that could end early". An owned `String` satisfies it. It doesn't mean the value lives forever: `Noisy` was dropped when `consume` returned. A reference to a local doesn't satisfy it:
 
 <Snippet file="static-borrow.fail.rs" />
 
@@ -180,7 +190,7 @@ A `Box<dyn Trait>` in a signature means `Box<dyn Trait + 'static>`. To store a t
 | E0373 | closure may outlive the current function, but it borrows `x` | Add `move` ([Closures](/learn/closures/)) |
 | no code | lifetime may not live long enough | The body returns more than the signature promises: [change one of them](#lifetime-bounds) |
 
-E0597 marks three places: where the reference is made, where the owner is dropped, and where the reference is used last. A fix moves one of the three. Declare the owner earlier, use the reference before the owner goes, or stop borrowing and keep a copy. The first and third:
+E0597 is the one you'll see most. It marks three places: where the reference is made, where the owner is dropped, and where the reference is used last. A fix moves one of the three: declare the owner earlier, use the reference before the owner goes, or stop borrowing and keep a copy. The first and third:
 
 <Snippet file="excerpt-fixed.rs" />
 
@@ -192,16 +202,21 @@ Bind the `String` with `let` first.
 
 ## When to own instead of borrow
 
-A lifetime on a struct is a cost you pay in every type that holds it. Owning the data copies it once and removes the lifetime. The structs in the [Structs](/learn/structs/) lesson owned their fields, so they needed none.
+Here's the escape hatch nobody mentions early enough. A lifetime on a struct is a cost you pay in every type that holds it. Owning the data copies it once and removes the lifetime. The structs in the [Structs](/learn/structs/) lesson owned their fields, so they needed none.
 
 <Snippet file="own-the-data.rs" />
 
 `Line<'a>` could only be used while `raw` was alive. `OwnedLine` outlived `raw`, and could go into a `Vec`, be returned from any function, or move to another thread. (`map` builds each word and `collect` gathers them into a list; [Iterators](/learn/iterators/) covers both.) On a 64-bit target the borrowed `Word` is 16 bytes and the owned one 24, and the owned one needed a copy of every word.
 
-Borrowing is not automatically the better choice. Borrow in a struct when it is a short-lived view over data you already hold, such as a parser or an iterator over one buffer. Own when the struct is stored, returned, sent to a thread, or kept in a collection. When a lifetime error blocks you, `.to_string()` or `.clone()` at the boundary is a fine first step.
+Borrowing isn't automatically the better choice:
+
+- Borrow in a struct when it's a short-lived view over data you already hold, such as a parser or an iterator over one buffer.
+- Own when the struct is stored, returned, sent to a thread, or kept in a collection.
+
+When a lifetime error blocks you, `.to_string()` or `.clone()` at the boundary is a fine first step.
 
 <ForLang only="java kotlin csharp python typescript">
-Owning is what your languages do on every call: the substring or slice in your parser was already a copy. In Rust it is a choice, so you can pick the view when it pays.
+Owning is what your languages do on every call: the substring or slice in your parser was already a copy. In Rust it's a choice, so you can pick the view when it pays.
 </ForLang>
 
 <ForLang only="c cpp">
@@ -216,7 +231,9 @@ Rust's counting pointers, `Rc` and `Arc`, are in [Smart pointers](/learn/smart-p
 
 ## Lifetime bounds
 
-`'b: 'a` says `'b` lasts at least as long as `'a`. `T: 'a` is the same idea for a type: all the borrows inside `T` last at least as long as `'a`. A signature is a promise the body must keep: the compiler checks callers against the signature alone, and the body against the signature. A body that returns something the signature did not promise is an error:
+`'b: 'a` says `'b` lasts at least as long as `'a`. `T: 'a` is the same idea for a type: all the borrows inside `T` last at least as long as `'a`.
+
+Why would you need one? A signature is a promise the body must keep: the compiler checks callers against the signature alone, and the body against the signature. A body that returns something the signature didn't promise is an error:
 
 <Snippet file="contract.fail.rs" />
 
@@ -232,11 +249,11 @@ One `'a` is enough for most structs. A struct with two references can give them 
 
 <Snippet file="two-lifetimes.rs" />
 
-`first_match` returns a piece of the text, so its type says `'t`. `query` and `search` are dropped before `found` is printed, and that is allowed because `found` does not depend on `'q`. With one lifetime for both fields the compiler must pick a stretch that fits both references, and the result is tied to the shorter one:
+`first_match` returns a piece of the text, so its type says `'t`. `query` and `search` are dropped before `found` is printed, and that's allowed because `found` doesn't depend on `'q`. With one lifetime for both fields the compiler must pick a stretch that fits both references, and the result is tied to the shorter one:
 
 <Snippet file="one-lifetime.fail.rs" />
 
-Start with one lifetime and split it when an error like this one shows that two inputs end at different times. It is the lesson of `tail` and `skip` again: give each reference only the links it really has.
+Start with one lifetime and split it when an error like this one shows that two inputs end at different times. It's the lesson of `tail` and `skip` again: give each reference only the links it really has.
 
 ## Iterators that borrow
 
@@ -250,21 +267,25 @@ Items that borrowed from the iterator are rejected:
 
 ## Where a borrow really ends
 
-The borrow checker's current design, non-lexical lifetimes (NLL), ends a borrow at the last use of the reference, not at the end of its block ([Borrowing](/learn/borrowing/#how-long-a-borrow-lasts) has the run). One exception matters once structs hold references: if the value holding the borrow has a `Drop` impl, the drop at the end of its scope counts as a use.
+The borrow checker's current design, non-lexical lifetimes (NLL), ends a borrow at the last use of the reference, not at the end of its block ([Borrowing](/learn/borrowing/#how-long-a-borrow-lasts) has the run).
+
+One exception matters once structs hold references: if the value holding the borrow has a `Drop` impl, the drop at the end of its scope counts as a use.
 
 <Snippet file="drop-ends-borrow.fail.rs" />
 
 Without the `impl Drop` the same program compiles.
 
-The checker is also not all-knowing. This function is fine at run time, but is rejected:
+The checker isn't all-knowing, either. This function is fine at run time, but is rejected:
 
 <Snippet file="conditional-return.fail.rs" />
 
-One path returns `value`, so for the caller the borrow of `*map` must last as long as the result, and the compiler applies that to the path that did not return it. The [NLL design](https://rust-lang.github.io/rfcs/2094-nll.html) calls this "problem case #3", and the compiler used here still rejects it. The usual fix is to give the compiler a shape it accepts, here the `entry` API from [Maps](/learn/maps/):
+One path returns `value`, so for the caller the borrow of `*map` must last as long as the result, and the compiler applies that to the path that didn't return it. The [NLL design](https://rust-lang.github.io/rfcs/2094-nll.html) calls this "problem case #3", and the compiler used here still rejects it.
+
+The usual fix is to give the compiler a shape it accepts, here the `entry` API from [Maps](/learn/maps/):
 
 <Snippet file="conditional-return.rs" />
 
-If you cannot restructure, own the data, or return an index or key and look the value up again.
+If you can't restructure, own the data, or return an index or key and look the value up again.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 
