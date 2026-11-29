@@ -107,7 +107,6 @@ export default defineConfig({
           ],
         },
         // The daily game: five real programs, guess whether each compiles.
-        { label: 'Daily puzzle: Will it compile?', link: '/play/' },
         {
           label: 'Learn Rust',
           items: PARTS.map(([id, label]) => ({
