@@ -1,13 +1,13 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Rust has three loops: `for` goes through a sequence of values, `while` repeats while a `bool` condition holds, and `loop` repeats until a `break`. `while let` is a `while` that tests a pattern. There is no three-part `for` and no `do ... while` ([what replaces them](/learn/what-rust-lacks/#operators-and-loops)). Outputs come from Linux on 64-bit ARM with Rust 1.99.1.
+Three loops, plus `while let`, a `while` that tests a pattern. There's no three-part `for` and no `do ... while` ([what replaces them](/learn/what-rust-lacks/#operators-and-loops)). Outputs come from Linux on 64-bit ARM with Rust 1.99.1.
 
 | Loop | Use it when | Its value |
 |---|---|---|
 | `for x in seq { }` | you have a range, an array or another sequence | `()` |
 | `while cond { }` | a `bool` decides whether to go again | `()` |
 | `while let Some(x) = expr { }` | you keep taking items until none is left | `()` |
-| `loop { }` | there is no natural condition; you leave with `break` | whatever follows `break` |
+| `loop { }` | there's no natural condition; you leave with `break` | whatever follows `break` |
 
 Only `loop` can `break` with a value (`let x = loop { break 5; };`). [Statements and expressions](/learn/statements-expressions/#if-without-else-and-loops-that-give-a-value) shows the error `for` and `while` give if you try.
 
@@ -17,7 +17,9 @@ A **range** is a value that stands for a run of numbers (or `char`s): `a..b` sto
 
 <Snippet file="ranges.rs" />
 
-The trap is `4..0`: it is not a countdown. It is empty, so the body never runs, with no error. `rev` and `step_by` are methods on the range ([Iterators](/learn/iterators/)); wrap the range in parentheses before calling one. `step_by` counts from the front of whatever it receives, so order matters.
+The trap is `4..0`: it isn't a countdown. It's empty, so the body never runs, and nothing warns you.
+
+To count down, use `rev`. It and `step_by` are methods on the range ([Iterators](/learn/iterators/)); wrap the range in parentheses before calling one. `step_by` counts from the front of whatever it receives, so order matters:
 
 <Snippet file="rev-step.rs" />
 
@@ -31,11 +33,13 @@ A `for` loop takes anything that produces items one at a time, such as an array.
 
 ## The loop variable
 
-The name after `for` is a new variable on every pass, and it belongs to the loop. It cannot be assigned unless you write `mut`, and even then only that pass sees the change. Python's `for` and TypeScript's `for...of` work the same way; the three-part `for` of C, Java, C#, Go and TypeScript keeps one counter that the body can change.
+Try to skip ahead by bumping `i` inside the body, and nothing happens. The name after `for` is a new variable on every pass, and it belongs to the loop. It can't be assigned unless you write `mut`, and even then only that pass sees the change.
+
+Python's `for` and TypeScript's `for...of` work the same way; the three-part `for` of C, Java, C#, Go and TypeScript keeps one counter that the body can change.
 
 <Snippet file="skip-by-hand.rs" />
 
-Five passes, whatever the body does to `i`. Without `mut` the assignment does not compile, and after the loop the name is gone:
+Five passes, whatever the body does to `i`. Without `mut` the assignment doesn't compile, and after the loop the name is gone:
 
 <Snippet file="loop-var-assign.fail.rs" />
 
@@ -43,13 +47,15 @@ Five passes, whatever the body does to `i`. Without `mut` the assignment does no
 
 ## `loop`, `break` and `continue`
 
-`break` leaves the loop. `continue` skips the rest of this pass. In a `loop`, `break value` makes the whole loop evaluate to that value, so the result can be a plain `let` instead of a `mut` variable. A `loop` with the test at the end runs the body first, as `do ... while` does elsewhere:
+`break` leaves the loop. `continue` skips the rest of this pass. In a `loop`, `break value` makes the whole loop evaluate to that value, so the result can be a plain `let` instead of a `mut` variable.
+
+A `loop` with the test at the end runs the body first, as `do ... while` does elsewhere:
 
 <Snippet file="break-value.rs" />
 
 ## A step you write yourself
 
-A step that is not +1 (`i *= 2`, two cursors walking towards each other) is a `while` with the step in the body. The catch: `continue` skips the rest of the pass, including a step or test written at the end. The last two loops below would run on, so each has a guard:
+A step that isn't +1 (`i *= 2`, two cursors walking towards each other) is a `while` with the step in the body. The catch: `continue` skips the rest of the pass, including a step or test written at the end. The last two loops below would run on, so each has a guard:
 
 <Snippet file="continue-skips.rs" />
 
@@ -65,17 +71,19 @@ A `break` inside a `match` leaves the enclosing loop, not the `match` ([why ther
 
 ## `while let`
 
-`while let PATTERN = expr` runs the body while the pattern fits, and stops the first time it does not. The usual partner is `Vec::pop`, which returns `Some(item)` while the list has items and `None` when it is empty ([Option](/learn/option/), [Vectors](/learn/vectors/)). It suits work that the loop itself adds to. This one walks 1 to 7 as a tree (`n` has children `2n` and `2n + 1`), taking the last child first:
+`while let PATTERN = expr` runs the body while the pattern fits, and stops the first time it doesn't. The usual partner is `Vec::pop`, which returns `Some(item)` while the list has items and `None` when it's empty ([Option](/learn/option/), [Vectors](/learn/vectors/)).
+
+It suits work that the loop itself adds to. This one walks 1 to 7 as a tree (`n` has children `2n` and `2n + 1`), taking the last child first:
 
 <Snippet file="while-let.rs" />
 
-A `for` over the same list does not compile: the loop is still using the list when `push` changes it ([Borrowing](/learn/borrowing/) explains the rule):
+A `for` over the same list doesn't compile: the loop is still using the list when `push` changes it ([Borrowing](/learn/borrowing/) explains the rule):
 
 <Snippet file="for-push.fail.rs" />
 
 ## Counting down with `usize`
 
-Lengths and indexes are `usize`, an unsigned integer ([Declarations and types](/learn/declarations-types/#the-type-goes-after-the-name)). Rust will not index with an `i32`, and an unsigned counter goes below zero:
+Lengths and indexes are `usize`, an unsigned integer ([Declarations and types](/learn/declarations-types/#the-type-goes-after-the-name)). Rust won't index with an `i32`, and an unsigned counter can't go below zero, so the classic countdown crashes:
 
 <Snippet file="index-i32.fail.rs" />
 
@@ -85,7 +93,9 @@ The panic comes from `i -= 1` at 0: "attempt to subtract with overflow". The com
 
 <Snippet file="underflow-warning.fail.rs" />
 
-That panic is a debug-build check (a plain `cargo run`; [Hello, World](/learn/hello-world/) covers the build kinds). A `--release` build turns `overflow-checks` off ([the Rust Book](https://doc.rust-lang.org/book/ch03-02-data-types.html#integer-overflow), [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks)), and `i -= 1` then wraps to the largest `usize`. This program would still panic, at `items[i]`, as the next one does; a loop that does not index would have nothing to stop it.
+That panic is a debug-build check (a plain `cargo run`; [Hello, World](/learn/hello-world/) covers the build kinds). A `--release` build turns `overflow-checks` off ([the Rust Book](https://doc.rust-lang.org/book/ch03-02-data-types.html#integer-overflow), [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks)), and `i -= 1` then wraps to the largest `usize`.
+
+This program would still panic, at `items[i]`, as the next one does. A loop that doesn't index would have nothing to stop it.
 
 <Snippet file="wrapped-index.panic.rs" />
 
@@ -113,11 +123,15 @@ Go's three-clause `for` carries a changed `i` into the next pass. `for i := rang
 
 <Snippet file="skip-by-hand.go" />
 
-Rust printed `0, 3, 2, 3, 4` for the same body, in five passes, and so does `range n`. A `continue` in a three-clause loop still runs `i++`; a Rust `while` that steps by hand skips its `i += 1`. In Go, a `break` in a `switch` inside a `for` leaves only the `switch`:
+Rust printed `0, 3, 2, 3, 4` for the same body, in five passes, and so does `range n`. A `continue` in a three-clause loop still runs `i++`; a Rust `while` that steps by hand skips its `i += 1`.
+
+In Go, a `break` in a `switch` inside a `for` leaves only the `switch`:
 
 <Snippet file="switch-break.go" />
 
-The Rust version above stops at 3 and never prints "n: 4". Counting down: Go's `len` is a signed `int`, so `for i := len(xs) - 1; i >= 0; i--` is correct there, and with a `uint` counter it compiles and wraps instead of stopping. Rust refuses the signed index and panics on the unsigned loop, as shown above.
+The Rust version above stops at 3 and never prints "n: 4".
+
+Counting down: Go's `len` is a signed `int`, so `for i := len(xs) - 1; i >= 0; i--` is correct there, and with a `uint` counter it compiles and wraps instead of stopping. Rust refuses the signed index and panics on the unsigned loop, as shown above.
 </ForLang>
 
 <ForLang only="java csharp" title="What you write today">
@@ -139,7 +153,7 @@ Same body as the Rust program in "The loop variable":
 
 <Snippet file="skip-by-hand.cs" />
 
-Rust printed `0, 3, 2, 3, 4` in five passes: a changed `i` does not carry over. A `continue` in a `for` still runs the step, and in a `do ... while` it goes to the test; in the Rust forms it skips your `i += 1` or `if !c { break; }` (see "A step you write yourself").
+Rust printed `0, 3, 2, 3, 4` in five passes: a changed `i` doesn't carry over. A `continue` in a `for` still runs the step, and in a `do ... while` it goes to the test; in the Rust forms it skips your `i += 1` or `if !c { break; }` (see "A step you write yourself").
 </ForLang>
 
 <ForLang only="kotlin" title="What you write today">
@@ -177,7 +191,7 @@ Python's `for ... else` runs the `else` when the loop ended without `break`. Rus
 
 <Snippet file="for-else.rs" />
 
-A Python loop variable also outlives the loop, which a Rust one does not (the error shown earlier):
+A Python loop variable also outlives the loop, which a Rust one doesn't (the error shown earlier):
 
 <Snippet file="scope.py" />
 </ForLang>
@@ -216,11 +230,15 @@ A `continue` in the three-part `for` still runs `i++`; in the Rust `while` it sk
 
 <Snippet file="skip-by-hand.c" />
 
-Rust printed `0, 3, 2, 3, 4` for the same body. Also, `continue` in a `for` still runs the step, and in a `do ... while` it goes to the test; in the Rust forms it skips your `i += 1` or your `if !c { break; }` (see "A step you write yourself"). Next, `break` in a `switch` in a loop:
+Rust printed `0, 3, 2, 3, 4` for the same body.
+
+Also, `continue` in a `for` still runs the step, and in a `do ... while` it goes to the test; in the Rust forms it skips your `i += 1` or your `if !c { break; }` (see "A step you write yourself"). Next, `break` in a `switch` in a loop:
 
 <Snippet file="switch-break.c" />
 
-Last, the count-down trap. In C a signed `int` counts down fine; Rust will not index with one. Rust panics at the subtraction in a debug build, where C wraps. gcc's `-Wtype-limits` warns about the test with `-Wextra` (this runner builds with `-Wall -Wextra`); Rust's lint needs no flag. Here `size_t` is 64 bits (Linux ARM64), and a guard stops the loop:
+Last, the count-down trap. In C a signed `int` counts down fine; Rust won't index with one. Rust panics at the subtraction in a debug build, where C wraps.
+
+gcc's `-Wtype-limits` warns about the test with `-Wextra` (this runner builds with `-Wall -Wextra`); Rust's lint needs no flag. Here `size_t` is 64 bits (Linux ARM64), and a guard stops the loop:
 
 <Snippet file="underflow.c" />
 </ForLang>
@@ -229,7 +247,7 @@ Last, the count-down trap. In C a signed `int` counts down fine; Rust will not i
 
 ## What `for` does
 
-The [Reference](https://doc.rust-lang.org/reference/expressions/loop-expr.html#iterator-loops) says `for` calls `IntoIterator::into_iter` on the expression and then calls `next()` in a `loop`, leaving at `None`. That is why anything that produces items works, and why a range is an ordinary value rather than special loop syntax (`IntoIterator` is a trait, a set of abilities; [Traits](/learn/traits/)). The `match` below takes `Some(i)` while an item comes and `None` at the end:
+The [Reference](https://doc.rust-lang.org/reference/expressions/loop-expr.html#iterator-loops) says `for` calls `IntoIterator::into_iter` on the expression and then calls `next()` in a `loop`, leaving at `None`. That's why anything that produces items works, and why a range is an ordinary value rather than special loop syntax (`IntoIterator` is a trait, a set of abilities; [Traits](/learn/traits/)). The `match` below takes `Some(i)` while an item comes and `None` at the end:
 
 <Snippet file="desugar.rs" />
 
@@ -270,7 +288,7 @@ Open each exercise in the Playground, replace the `todo!()`, and run it until it
 </Exercise>
 
 <Exercise name="count-primes" title="Count the primes on a stack">
-Count the primes in a `Vec` by popping numbers off its end (the function owns the list; [Ownership](/learn/ownership/) explains). `stack.pop()` gives `Some(n)` while there are numbers and `None` when the list is empty ([Option](/learn/option/)), so `while let Some(n) = stack.pop()` is the loop. Try the divisors `2..n`; when one divides `n`, a labelled `continue` goes to the next popped number. 0 and 1 are not prime.
+Count the primes in a `Vec` by popping numbers off its end (the function owns the list; [Ownership](/learn/ownership/) explains). `stack.pop()` gives `Some(n)` while there are numbers and `None` when the list is empty ([Option](/learn/option/)), so `while let Some(n) = stack.pop()` is the loop. Try the divisors `2..n`; when one divides `n`, a labelled `continue` goes to the next popped number. 0 and 1 aren't prime.
 </Exercise>
 
 ## Read more
