@@ -147,6 +147,42 @@ impl NoteStore for BrokenStore {
 }
 
 #[tokio::test]
+async fn a_body_over_the_limit_is_413() {
+    let app = router(MemoryStore::new());
+    let text = "x".repeat(notes_api::http::MAX_BODY);
+    let (status, _) = call(&app, "POST", "/notes", Some(json!({ "text": text }))).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// A store that never answers, like a database that hangs.
+struct StuckStore;
+
+impl NoteStore for StuckStore {
+    async fn list(&self) -> Result<Vec<Note>, StoreError> {
+        std::future::pending().await
+    }
+    async fn get(&self, _id: i64) -> Result<Option<Note>, StoreError> {
+        std::future::pending().await
+    }
+    async fn insert(&self, _text: &NoteText) -> Result<Note, StoreError> {
+        std::future::pending().await
+    }
+    async fn delete(&self, _id: i64) -> Result<bool, StoreError> {
+        std::future::pending().await
+    }
+}
+
+// The clock is paused: when nothing else can run, Tokio moves it straight to the
+// timeout, so this test takes no real second.
+#[tokio::test(start_paused = true)]
+async fn a_store_that_hangs_is_408_after_the_timeout() {
+    let started = tokio::time::Instant::now();
+    let (status, _) = call(&router(StuckStore), "GET", "/notes", None).await;
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(started.elapsed(), notes_api::http::REQUEST_TIMEOUT);
+}
+
+#[tokio::test]
 async fn storage_failure_is_500_and_does_not_leak_details() {
     let (status, body) = call(&router(BrokenStore), "GET", "/notes", None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
