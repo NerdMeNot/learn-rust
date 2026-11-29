@@ -12,11 +12,13 @@ You asked an assistant for a small tool: count the log levels across a few files
 
 You're about to merge it. Don't. This draft exits with code 0 when a file it was given doesn't exist. One bad line makes it panic, and then panic again in tasks that never saw the line. It counts a warning as an error, reports a 40 ms request that never happened, and compiles twelve crates it doesn't need. Once you've fixed those, the fix that comes back puts its error on the wrong line, and its tests still pass. None of that shows on the happy path, and none of it is exotic: they're the habits [Reviewing Rust an assistant wrote](/assistant/review/) lists, all in one small program.
 
-Here's how this works. Before each reveal there's a question, and the code to answer it from. Try before you scroll. By the end you'll have a reviewed version you understand line by line, tests that were seen to fail before they passed, and the short list of questions this draft taught you to ask of every draft.
+Here's how this works. Before each reveal there's a question, and the code to answer it from. Try before you scroll; it's the same review you can run on the next draft your own assistant hands you. By the end you'll have a reviewed version you understand line by line, tests that were seen to fail before they passed, and the short list of questions this draft taught you to ask of every draft.
 
 <Aside type="note" title="Where the drafts come from">
 The draft, and the "fix" in the middle of the page, are AI-style drafts: written for this site to show, in one place, shapes that assistants commonly hand back. They aren't the output of any particular tool or model. Every run on the page is real.
 </Aside>
+
+To follow along on your own machine: the project is in `guides/project-assistant-review/`, one complete folder per step: `step0-draft`, `step1-lints`, `step2-errors`, `step3-ownership`, `step4-async`, and `rust` for the finished version. Each folder's committed `Cargo.lock` pins tokio 1.54.1 (and, from step 2, thiserror 2.0.21). The first `cargo` command downloads `tokio` from crates.io, so it needs network.
 
 ## Eighty lines and one green test
 
@@ -33,8 +35,6 @@ Right on every count. And the test at the bottom of the file:
 <Session guide="project-assistant-review" run="draft-test" />
 
 Green. This is the moment a review usually ends. The code is short, reads easily, and both of the checks you'd normally trust have passed. The rest of this page is about why those two checks are nearly the weakest ones you have.
-
-The first `cargo` command downloads `tokio` from crates.io, so it needs network. The project is in `guides/project-assistant-review/`, one complete folder per step: `step0-draft`, `step1-lints`, `step2-errors`, `step3-ownership`, `step4-async`, and `rust` for the finished version. Each folder's committed `Cargo.lock` pins tokio 1.54.1 (and, from step 2, thiserror 2.0.21).
 
 ## Question one: what if a file isn't there?
 
@@ -62,7 +62,9 @@ The answer has a twist, so here's a hint: notice *where* `count_line` is called 
 
 The first panic is the `parse().unwrap()` on line 28, as you'd expect. Then come more, and they aren't about the bad line at all.
 
-`count_line` runs inside `let mut stats = stats.lock().unwrap();`, so the task panicked while it was holding the mutex. A `std::sync::Mutex` whose holder panics is *poisoned*. From then on, `lock()` returns an error instead of a guard, because the data inside may have been left half-updated. Every other `lock().unwrap()` on that mutex now panics too: here another task's on line 44, then `main`'s on line 53. The program exits with 101.
+`count_line` runs inside `let mut stats = stats.lock().unwrap();`, so the task panicked while it was holding the mutex.
+
+A `std::sync::Mutex` whose holder panics is *poisoned*. From then on, `lock()` returns an error instead of a guard, because the data inside may have been left half-updated. Every other `lock().unwrap()` on that mutex now panics too: here another task's on line 44, then `main`'s on line 53. The program exits with 101.
 
 How many `PoisonError` lines you get depends on which tasks reach the lock after the first panic, and that's down to thread scheduling. The count can change from run to run. One bad byte in one file now takes out every task that touches the shared state, and the only line in the output that names the real problem is the first one.
 
@@ -255,7 +257,7 @@ The two `running 0 tests` blocks are the binary, which has no tests, and the doc
 
 | | The draft | The reviewed version |
 |---|---|---|
-| Its own tests | 1, green, could not fail on any bug here | 8, three of them seen to fail on the bug they're for |
+| Its own tests | 1, green, couldn't fail on any bug here | 8, three of them seen to fail on the bug they're for |
 | Missing file | a panic message, `files 4`, exit code 0 | `error: cannot read logs/missing.log` and its cause, exit code 1 |
 | Bad duration | a panic, then more from the poisoned lock, exit code 101 | `error: logs/bad.log, line 3: duration "fast" is ...`, exit code 1 |
 | A task that panics | thrown away by `let _ =` | a `LogError::Task` the caller sees |
@@ -280,12 +282,12 @@ Every item below is a line on the site's [one-page checklist](/assistant/checkli
 - **Every `.clone()` is a question:** why does this need two owners? Here the answer was "because the design shares state it could hand over".
 - **`Arc<Mutex<_>>` collecting results from tasks:** let each task return its result. A lock held through code that can fail is a lock every task can lose.
 - **Blocking calls in async code,** and **`tokio` with `full`.** Name the features you use; count what `full` costs with `cargo tree`.
-- **Read what the tests check, not that they pass.** The draft's test, and the fix's tests, could not have failed on any bug on this page.
+- **Read what the tests check, not that they pass.** The draft's test, and the fix's tests, couldn't have failed on any bug on this page.
 - **Review the fix like a new draft.** Pasting the warnings back made them go away and brought an off-by-one with it.
 
 ## What you built, and what's next
 
-You started with a draft that two checks said was fine, and you've ended with one that handles a missing file, a bad line and a panicking task as errors a script can see, shares nothing between tasks, compiles seven crates instead of nineteen, and has tests for its three silent bugs that you watched fail before they passed. You found three bugs that no run on the sample logs could have shown you.
+You started with a draft that two checks said was fine. You've ended with one that a script can trust, and with tests for its three silent bugs that you watched fail before they passed: bugs no run on the sample logs could have shown you.
 
 The three things to remember:
 
