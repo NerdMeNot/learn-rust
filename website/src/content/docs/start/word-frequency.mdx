@@ -5,13 +5,13 @@ description: "Build a word counter in Rust in nine steps: read a file, count wit
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-This page builds one small program from an empty folder: `wordcount`, a command-line tool that reads a text file, counts how often each word appears, and prints the most common ones. It uses most of the Ownership and Data parts of the course: ownership, borrowing, structs, enums, `Option`, `Result`, `String` and `&str`, `Vec` and `HashMap`.
+Time to build something real. In nine steps, from an empty folder, you'll make `wordcount`: a command-line tool that reads a text file, counts how often each word appears, and prints the most common ones. Along the way it puts most of the Ownership and Data parts of the course to work: ownership, borrowing, structs, enums, `Option`, `Result`, `String` and `&str`, `Vec` and `HashMap`.
 
-Where one of those ideas decides how the code is written, a short note says which way it went and why, and links the lesson. The page does not re-teach the lessons.
+Wherever one of those ideas decides how the code is written, a short note says which way it went and why, and links the lesson instead of teaching it again.
 
 <Remember>A `&`, a `String`, a `clone` and a `move` are each a decision. This page says which one was made, and why, wherever it shapes the design.</Remember>
 
-**To follow along**, run `cargo new wordcount` and copy each file into it as it appears (every code panel has a Copy button). Every file is shown in full, so there is nothing to download. Two small text files, below, go next to `Cargo.toml`. Every output is a real run in the course's pinned image (Linux, Rust 1.99.1).
+**To follow along**, run `cargo new wordcount` and copy each file into it as it appears (every code panel has a Copy button). Every file is shown in full, so there's nothing to download. Two small text files, below, go next to `Cargo.toml`.
 
 ## What we are building
 
@@ -28,7 +28,10 @@ We use only the standard library. Real tools use the `clap` crate for arguments 
 
 <Files guide="word-frequency" dir="rust" files={["sample.txt"]} />
 
-Several things here have a close cousin in the language you know. This table is the map; the notes do not repeat it.
+<details>
+<summary>Coming from Java, Go, Python or C++? The map of close cousins</summary>
+
+Several things here have a close cousin in the language you know. This table is the map; the notes don't repeat it.
 
 | In this program | Java | Go | Python | C++ |
 | --- | --- | --- | --- | --- |
@@ -38,6 +41,8 @@ Several things here have a close cousin in the language you know. This table is 
 | `&str` | a `String` object, shared by reference | a string: pointer and length | `str` | `std::string_view`: pointer and length |
 | `.clone()` | not needed: assigning a `String` copies a reference | assigning a string copies its small header | not needed | the copy constructor, run silently on pass by value |
 | using `counts` after `top_n(counts, n)` took it | no such error: both names share the map | no such error | no such error | `std::move`, and the moved-from object is still readable |
+
+</details>
 
 ## Step 1: read a file
 
@@ -55,7 +60,7 @@ Replace `src/main.rs` with this. `Cargo.toml` stays as it is, with no dependenci
 `text` is a `String` returned by value: `read_to_string` allocated it and handed us ownership. Everything after this borrows from `text` ([Strings](/learn/strings/)).
 :::
 
-The two failing runs show a program with no real error handling. A missing file prints the error's `Debug` form, which is meant for programmers, and never names the file. Forgetting the argument is a panic. Steps 6 to 8 fix both.
+Look at the two failing runs: there's no real error handling yet. A missing file prints the error's `Debug` form, which is meant for programmers, and never names the file. Forgetting the argument is a panic. Steps 6 to 8 fix both.
 
 ## Step 2: split the text into words
 
@@ -99,7 +104,9 @@ In short: the program is reasonable for English and for text in precomposed Lati
 
 ## Step 3: count the words
 
-We want a map from word to count. `words` gives `&str`, so the first thing most people try is a map keyed by those: `HashMap<&str, usize>`. Each word is also lowercased so that `The` and `the` match, and `to_lowercase()` returns a new `String`. `counts.entry(key)` looks the key up once and gives a handle to its slot. `.or_insert(0)` fills the slot with 0 if the word is new and returns a `&mut usize`, and `*... += 1` adds one through it ([Maps](/learn/maps/#the-entry-api-look-up-once-then-decide)). Here is the first try:
+We want a map from word to count. `words` gives `&str`, so the first thing most people try is a map keyed by those: `HashMap<&str, usize>`. It doesn't compile, and the reason is worth a minute.
+
+Each word is lowercased so that `The` and `the` match, and `to_lowercase()` returns a new `String`. `counts.entry(key)` looks the key up once and gives a handle to its slot. `.or_insert(0)` fills the slot with 0 if the word is new and returns a `&mut usize`, and `*... += 1` adds one through it ([Maps](/learn/maps/#the-entry-api-look-up-once-then-decide)). Here's the first try:
 
 <Files guide="word-frequency" dir="fail-borrowed" files={["src/count.rs"]} />
 
@@ -286,7 +293,7 @@ Two things still panic, with exit code 101, because they are not checked. `env::
 
 ## The same program in Python and Go
 
-We wrote the tool in Python and Go too and ran all of them in the same image. A Python programmer would not hand-roll an argument parser, so there are two Python files: a short one with `argparse` and `Counter`, and a long one with the same options, messages and exit codes as the Rust, for a fair comparison. We ran Python and Go because we had to pick two garbage-collected languages; Java, Kotlin and C# sit with them on the points below (managed memory, exceptions). C++ is the language whose decisions match Rust's; the table near the top is its comparison, and we did not run a C++ version.
+We wrote the tool in Python and Go too and ran all of them in the same image. A Python programmer would not hand-roll an argument parser, so there are two Python files: a short one with `argparse` and `Counter`, and a long one with the same options, messages and exit codes as the Rust, for a fair comparison. We ran Python and Go because we had to pick two garbage-collected languages; Java, Kotlin and C# sit with them on the points below (managed memory, exceptions). C++ is the language whose decisions match Rust's; the "close cousins" table near the top is its comparison, and we did not run a C++ version.
 
 <Files guide="word-frequency" dir="compare" files={["wordcount_short.py", "wordcount.py", "main.go"]} />
 
@@ -345,4 +352,4 @@ The step 3 errors are the other side of the trade. The others have no equivalent
 - The same tool with `clap`, `--help` and usage errors for free: [Command-line tools with clap](/build/clap/).
 - Errors that carry context without writing your own enum: [Errors in real apps](/build/app-errors/).
 
-<p class="lr-fine">Paths in Cargo's output are shown as /home/you. Allocation counts are from a debug build in the course's Docker image.</p>
+<p class="lr-fine">Every output is a real run in the course's pinned image (Linux, Rust 1.99.1). Paths in Cargo's output are shown as /home/you. Allocation counts are from a debug build in the course's Docker image.</p>
