@@ -5,7 +5,9 @@ description: "How a Rust project grows: library and binary in one package, Cargo
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-[Modules](/learn/modules/) showed how code is split inside one crate. This page covers the next sizes up, controlled from `Cargo.toml`: a package with a library and programs, a **workspace** of several packages, and **features** that switch parts of a package on and off. The project is a small word counter, `wordstat`.
+Your project has outgrown one `main.rs`. You want a library you can test, a second program that uses it, maybe a separate package, and an optional dependency that only some builds need. [Modules](/learn/modules/) showed how code is split inside one crate. This page covers the next sizes up, all controlled from `Cargo.toml`: a package with a library and programs, a **workspace** of several packages, and **features** that switch parts of a package on and off.
+
+The project is a small word counter, `wordstat`. By the end you'll have it split into two packages that share one lock file, with a feature, shared lint settings and a minimum Rust version that's actually tested.
 
 <Remember>A package has a `Cargo.toml`. A workspace shares one `Cargo.lock` and one `target/` between packages. A feature is a name in `[features]` that code can test with `cfg(feature = "...")`.</Remember>
 
@@ -37,7 +39,7 @@ Three tables in the root file are inherited by the members:
 - `[workspace.dependencies]`: a dependency's version is written once (`serde_json = "1.0"`), and a member says `serde_json = { workspace = true }`. The path dependency on `wordstat` is declared there too.
 - `[workspace.lints]`: see Lints, below.
 
-The one lock file has 13 entries, but `cargo tree` shows 7 packages in this build: the two workspace packages and five crates under `serde_json`. The other six (`serde`, `serde_derive`, `syn`, `quote`, `proc-macro2`, `unicode-ident`) are there because the lock file also records dependencies a crate can use for optional features; `serde_core` lists `serde_derive`. This build does not use them.
+Don't be surprised by the lock file. It has 13 entries, but `cargo tree` shows 7 packages in this build: the two workspace packages and five crates under `serde_json`. The other six (`serde`, `serde_derive`, `syn`, `quote`, `proc-macro2`, `unicode-ident`) are there because the lock file also records dependencies a crate can use for optional features; `serde_core` lists `serde_derive`. This build does not use them.
 
 <Session guide="further-project-structure" run="locked" />
 
@@ -57,7 +59,9 @@ A feature is a name that turns on optional code and optional dependencies. `json
 
 <Session guide="further-project-structure" run="features" />
 
-In the last two steps, `cargo test -p wordstat` runs one doc test and a plain `cargo test` at the root runs two. `wordstat-report` asks for `features = ["json"]`, and when several packages in one build use a dependency, Cargo "will use the union of all features enabled on that dependency" ([Features](https://doc.rust-lang.org/cargo/reference/features.html)). Building the whole workspace therefore switched `json` on for `wordstat` too. So features should only add things: the build you run may have more on than the one you wrote the code for. The API Guidelines ask for `json`, not `use-json` ([C-FEATURE](https://rust-lang.github.io/api-guidelines/naming.html)).
+Look at the last two steps: `cargo test -p wordstat` runs one doc test, and a plain `cargo test` at the root runs two. Why? `wordstat-report` asks for `features = ["json"]`, and when several packages in one build use a dependency, Cargo "will use the union of all features enabled on that dependency" ([Features](https://doc.rust-lang.org/cargo/reference/features.html)). Building the whole workspace therefore switched `json` on for `wordstat` too.
+
+So features should only add things: the build you run may have more on than the one you wrote the code for. The API Guidelines ask for `json`, not `use-json` ([C-FEATURE](https://rust-lang.github.io/api-guidelines/naming.html)).
 
 Use a gated item with the feature off and you get a plain "method not found" that does not mention the feature, so a missing `features = [...]` is the first thing to check:
 
@@ -65,7 +69,12 @@ Use a gated item with the feature off and you get a plain "method not found" tha
 
 ## Lints, formatting and the minimum Rust version
 
-`[workspace.lints]` sets lint levels once, and each member opts in with `[lints] workspace = true`. This workspace forbids `unsafe_code`, asks for documentation on public items and warns on `dbg!` ([`[lints]`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)). `clippy.toml` holds settings for individual Clippy lints (here a lower argument limit), and `rustfmt.toml` holds formatter settings (here `max_width = 80`, where the default is 100) ([rustfmt](https://github.com/rust-lang/rustfmt/blob/master/Configurations.md), [Clippy](https://doc.rust-lang.org/clippy/configuration.html)). A copy of the library with three problems added (an undocumented public function, a `dbg!`, five arguments) shows them at work: Clippy counts `5/4` because `clippy.toml` lowered its limit to 4. Then the same run with `missing_docs` raised to `deny`:
+`[workspace.lints]` sets lint levels once, and each member opts in with `[lints] workspace = true`. This workspace forbids `unsafe_code`, asks for documentation on public items and warns on `dbg!` ([`[lints]`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)). Two more files hold tool settings:
+
+- `clippy.toml` holds settings for individual Clippy lints (here a lower argument limit) ([Clippy](https://doc.rust-lang.org/clippy/configuration.html)).
+- `rustfmt.toml` holds formatter settings (here `max_width = 80`, where the default is 100) ([rustfmt](https://github.com/rust-lang/rustfmt/blob/master/Configurations.md)).
+
+To see them at work, here's a copy of the library with three problems added: an undocumented public function, a `dbg!`, and five arguments. Clippy counts `5/4` because `clippy.toml` lowered its limit to 4. Then the same run with `missing_docs` raised to `deny`:
 
 <Session guide="further-project-structure" run="lints-warn" />
 
@@ -75,11 +84,13 @@ Use a gated item with the feature off and you get a plain "method not found" tha
 
 <Session guide="further-project-structure" run="fmt" />
 
-`rust-version = "1.85"` declares the oldest compiler the package supports (the MSRV, minimum supported Rust version). Its main effect is a version comparison: on an older compiler Cargo "will report that as an error to the user" ([rust-version](https://doc.rust-lang.org/cargo/reference/rust-version.html)). It does not compile your code with the old compiler (see the [CI guide](https://doc.rust-lang.org/cargo/guide/continuous-integration.html)). Declare a version above the installed one and Cargo refuses, naming `wordstat` once for each target it builds (the library and two programs):
+Then the minimum Rust version. `rust-version = "1.85"` declares the oldest compiler the package supports (the MSRV, minimum supported Rust version). Its main effect is a version comparison: on an older compiler Cargo "will report that as an error to the user" ([rust-version](https://doc.rust-lang.org/cargo/reference/rust-version.html)). It does not compile your code with the old compiler (see the [CI guide](https://doc.rust-lang.org/cargo/guide/continuous-integration.html)). Declare a version above the installed one and Cargo refuses, naming `wordstat` once for each target it builds (the library and two programs):
 
 <Session guide="further-project-structure" run="msrv-refused" />
 
-Whether the declared version is true is something you test. This session installs 1.85.0 next to 1.99.1 (needs network; the image is ARM64) and runs the tests with it. They passed here, once, on this one project. With `resolver = "3"`, Cargo prefers dependency versions that fit your `rust-version` ([Resolver](https://doc.rust-lang.org/cargo/reference/resolver.html)). It is the default for edition 2024, but a workspace root with no package has no edition, so the root file sets it.
+Declaring a version doesn't make it true; you have to test it. This session installs 1.85.0 next to 1.99.1 (needs network; the image is ARM64) and runs the tests with it. They passed here, once, on this one project.
+
+With `resolver = "3"`, Cargo prefers dependency versions that fit your `rust-version` ([Resolver](https://doc.rust-lang.org/cargo/reference/resolver.html)). It is the default for edition 2024, but a workspace root with no package has no edition, so the root file sets it.
 
 <Session guide="further-project-structure" run="msrv-check" />
 

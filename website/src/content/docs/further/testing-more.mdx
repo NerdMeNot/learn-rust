@@ -5,7 +5,11 @@ description: "Testing Rust beyond the basics: table-driven tests, fakes by trait
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-[Testing](/build/testing/) covers `#[test]`, unit, integration and doc tests, `should_panic`, `Result` tests and `#[ignore]`. This page is for the next stage, when you have many tests. Everything shown with output ran in the image. A section that needs a crate or tool the image lacks says "needs network" and pins the version. Anything I named and did not run says so.
+Your suite has grown, and one test passes alone but fails when you run them all. Another needs the real clock, and a third writes files that the next run trips over. This page is for that stage. [Testing](/build/testing/) covers the basics: `#[test]`, unit, integration and doc tests, `should_panic`, `Result` tests and `#[ignore]`.
+
+Here you'll write table-driven tests, fake a clock and a fetch function without a library, find a bug with a property test, and see snapshot tests, coverage and benchmarks.
+
+Everything shown with output ran in the image. A section that needs a crate or tool the image lacks says "needs network" and pins the version, and anything I named but didn't run says so.
 
 <Remember>Give every test its own data, its own folder and its own clock. Tests that share nothing can run in any order, or at the same time.</Remember>
 
@@ -13,7 +17,7 @@ import { Files, Remember, Session, Tree } from '../../../components/guide'
 
 <Files guide="further-testing-more" dir="rust" files={["src/lib.rs"]} run="test" />
 
-## Table-driven tests
+## Table-driven tests: many cases, one test
 
 A table-driven test is one loop over a list of cases. `parse_duration_table` above has nine rows of (input, expected result). It collects a message for every wrong row and asserts once at the end, because an assert inside the loop stops at the first wrong row (Try it 1 breaks two). The harness prints one line per `#[test]` function, so the loop is one line. [`rstest`](https://docs.rs/rstest/0.28.0/rstest/) and [`test-case`](https://docs.rs/test-case/3.4.0/test_case/) generate one test per case; I did not run either.
 
@@ -33,11 +37,13 @@ Make the function `pub`, or test it through a public function.
 
 ## Tests share a process
 
-The tests of one file run as threads of one process, in parallel by default ([the Book](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). Anything global is shared: statics, environment variables, a file name. Here two tests each take "the first id" from one process-wide counter:
+This is where a test that passes alone fails with the others. The tests of one file run as threads of one process, in parallel by default ([the Book](https://doc.rust-lang.org/book/ch11-02-running-tests.html)). Anything global is shared: statics, environment variables, a file name. Here two tests each take "the first id" from one process-wide counter:
 
 <Files guide="further-testing-more" dir="flaky" files={["tests/ids.rs"]} run="flaky" />
 
-With one thread, `creates_bob` ran second and failed. With the default thread count (8 cores here) the loser is whichever thread reaches the counter second; the counts are one batch of 100 runs and change from batch to batch. `--test-threads=1` makes a failure repeatable but does not fix the cause. The fix is `tests/isolation.rs`: each test builds its own `Ids` ([Threads](/learn/threads/), [Shared State](/learn/shared-state/)).
+With one thread, `creates_bob` ran second and failed. With the default thread count (8 cores here) the loser is whichever thread reaches the counter second; the counts are one batch of 100 runs and change from batch to batch.
+
+`--test-threads=1` makes a failure repeatable but doesn't fix the cause. The fix is `tests/isolation.rs`: each test builds its own `Ids` ([Threads](/learn/threads/), [Shared State](/learn/shared-state/)).
 
 <Files guide="further-testing-more" dir="rust" files={["tests/isolation.rs"]} />
 
@@ -65,7 +71,9 @@ Use a closure for one function, a trait for several methods ([Traits](/learn/tra
 
 ## Property tests: a loop, a seed and a shrink
 
-An example test checks the inputs you thought of. A property test states something that should hold for any input and tries many generated ones. The property: an average lies between the smallest and largest sample. `average_naive` adds up in an `i32`, so the example test with `[1, 2, 3]` passes but large samples overflow. `Iterator::sum` panics on overflow when overflow checks are on ([docs](https://doc.rust-lang.org/std/iter/trait.Iterator.html)); the report below shows `attempt to add with overflow`, so they were on in this test build. I did not run a release build.
+An example test checks the inputs you thought of. A property test states something that should hold for any input and tries many generated ones. The property here: an average lies between the smallest and largest sample.
+
+`average_naive` adds up in an `i32`, so the example test with `[1, 2, 3]` passes but large samples overflow. `Iterator::sum` panics on overflow when overflow checks are on ([docs](https://doc.rust-lang.org/std/iter/trait.Iterator.html)); the report below shows `attempt to add with overflow`, so they were on in this test build. I did not run a release build.
 
 `tests/property.rs` needs no crate: a seeded generator, 1,000 cases, and `shrink`, which keeps dropping or halving samples while the input still fails. The same seed gives the same inputs.
 
@@ -85,19 +93,25 @@ A failing property fails the test, and the report gives the minimal failing inpu
 
 ## Snapshot tests with insta
 
-A snapshot test compares output with a file saved earlier, which helps when the output is long, like this report. With `insta` 1.49.0 (needs network) the first run has no snapshot, so it stores a `.snap.new` file and fails. `INSTA_UPDATE=always` accepts what the code prints now. After a change the test fails with a diff of old against new. `cargo insta review` is the interactive way to accept ([docs](https://insta.rs/docs/quickstart/)); I did not run it. Read a snapshot diff like a code diff: `always` accepts a wrong output as readily as a right one. The same docs say insta does not write new snapshot files in CI, which they say is enabled by the `CI` environment variable; I did not run that.
+A snapshot test compares output with a file saved earlier, which helps when the output is long, like this report. With `insta` 1.49.0 (needs network):
+
+- The first run has no snapshot, so it stores a `.snap.new` file and fails.
+- `INSTA_UPDATE=always` accepts what the code prints now.
+- After a change the test fails with a diff of old against new.
+
+Read a snapshot diff like a code diff: `always` accepts a wrong output as readily as a right one. `cargo insta review` is the interactive way to accept ([docs](https://insta.rs/docs/quickstart/)); I did not run it. The same docs say insta does not write new snapshot files in CI, which they say is enabled by the `CI` environment variable; I did not run that.
 
 <Files guide="further-testing-more" dir="snap" files={["tests/snapshot.rs","src/lib.rs"]} run="snapshot" />
 
-## Coverage
+## Coverage: the lines no test ran
 
 `cargo-llvm-cov` is not in the image, so this session installs the `llvm-tools-preview` component and then the tool at 0.9.1 (needs network). It runs the tests and reports the lines nothing ran:
 
 <Session guide="further-testing-more" run="coverage" />
 
-The uncovered lines: `lib.rs` line 94 is the `None` return in `average`, reached only by a doc test, and the tool's README says doc-test coverage needs nightly. Lines 122 and 128-129 are the table test's failure branch. `session.rs` lines 15-20 are `SystemClock::now`: with a fake clock no test calls the real one. `store.rs` line 24 is a `continue` for a file with no name. Coverage says which lines ran, not whether a test checked the result.
+Coverage says which lines ran, not whether a test checked the result. The uncovered lines: `lib.rs` line 94 is the `None` return in `average`, reached only by a doc test, and the tool's README says doc-test coverage needs nightly. Lines 122 and 128-129 are the table test's failure branch. `session.rs` lines 15-20 are `SystemClock::now`: with a fake clock no test calls the real one. `store.rs` line 24 is a `continue` for a file with no name.
 
-## Benchmarks
+## Benchmarks need a crate on stable
 
 `#[bench]` belongs to the `test` crate, which the [Unstable Book](https://doc.rust-lang.org/unstable-book/library-features/test.html) lists as an unstable feature. On stable it does not build:
 

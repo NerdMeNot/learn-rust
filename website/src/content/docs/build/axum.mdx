@@ -5,21 +5,23 @@ description: "axum is a web framework for Rust, built on Tokio. You write plain 
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-axum is a web framework for Rust, built on Tokio. You write plain async functions, and axum works out from their arguments what to pull out of each request. On crates.io, on 25 October 2026, the "recent downloads" figure in its API was about 142 million for axum, against about 12 million for `actix-web`, 6.5 million for `warp` and 2.3 million for `rocket`. A download count includes every project that pulls the crate in indirectly, so it shows how often a framework is depended on, not how many people chose it.
+You want a small JSON API in Rust, and you don't want to write the parsing, the status codes and the error replies by hand. With axum you write plain async functions, and axum works out from their arguments what to pull out of each request. Ask for a `Path<u32>` and a request with `abc` in the URL never reaches your code.
 
-axum's [docs](https://docs.rs/axum/0.8.9/axum/) say it "is designed to work with tokio and hyper" (hyper is an HTTP library for Rust), and that runtime and transport layer independence "is not a goal, at least for the time being". The runtime is covered in [Async with Tokio](/build/tokio/), and futures themselves in [Async Basics](/learn/async-basics/). This page is about what axum adds.
+By the end of this page you'll have a notes API with three routes, called from `curl` and from a Rust client, and you'll know which bad requests axum turns away before your code runs.
+
+axum's [docs](https://docs.rs/axum/0.8.9/axum/) say it "is designed to work with tokio and hyper" (hyper is an HTTP library for Rust), and that runtime and transport layer independence "is not a goal, at least for the time being". [Async with Tokio](/build/tokio/) covers the runtime, and [Async Basics](/learn/async-basics/) covers futures themselves.
 
 <Remember>A handler's arguments say what it needs from the request. Its return type says what goes back.</Remember>
 
 <Tree guide="axum" dir="rust" name="notes-api" title="Project layout" notes={{"src/bin/client.rs":"the client: cargo run --bin client","src/main.rs":"the server: cargo run","Cargo.lock":"created by Cargo","Cargo.toml":"dependencies go here"}} />
 
-Here's a small notes API with three routes, the kind you'd write on day one at work. It uses [serde](/build/serde/) for the JSON.
+Here's the notes API, the kind of thing you'd write on day one at work. It uses [serde](/build/serde/) for the JSON.
 
 <Files guide="axum" dir="rust" files={["Cargo.toml"]} />
 
 <Files guide="axum" dir="rust" files={["src/main.rs"]} />
 
-We started it and called it with `curl`. The port, 3000, is the number written in `main`. This is the real session:
+We started it and called it with `curl`. The port, 3000, is the number written in `main`:
 
 <Session guide="axum" run="server" />
 
@@ -34,7 +36,7 @@ That last command is a second program in the same project, `src/bin/client.rs`. 
 
 ## What axum answers before your code runs
 
-Below is one fresh server and then nine `curl` calls to it, with `-w` printing the status and content type after the body. The first two show the success statuses. The rest are requests axum refuses itself:
+Your handler never sees most bad requests. Below is one fresh server and nine `curl` calls to it, with `-w` printing the status and content type after the body. The first two succeed. axum refuses the rest itself:
 
 <Session guide="axum" run="status" />
 
@@ -46,15 +48,15 @@ Below is one fresh server and then nine `curl` calls to it, with `-w` printing t
 
 These bodies are plain text. To answer differently, the extractor docs show how to take the extractor's `Result` yourself and handle the rejection.
 
-## The route syntax changed in 0.8
+## Routes written before axum 0.8 panic at startup
 
-axum 0.7 wrote `/notes/:id`. The [0.7.9 docs](https://docs.rs/axum/0.7.9/axum/struct.Router.html) show that form, and the 0.8.9 docs use `{id}`. If you copy a route from an older tutorial into this project, the program stops when it starts, before it serves anything. The number in parentheses is a thread id and can differ from run to run:
+Copy a route from an older tutorial and the program stops the moment it starts, before it serves anything. axum 0.7 wrote `/notes/:id`: the [0.7.9 docs](https://docs.rs/axum/0.7.9/axum/struct.Router.html) show that form, and the 0.8.9 docs use `{id}`. The number in parentheses is a thread id and can differ from run to run:
 
 <Session guide="axum" run="colon-route" />
 
 ## Why does `list` call `.clone()`? Isn't cloning the thing to avoid?
 
-Cloning just to make the compiler stop complaining is a habit to avoid, so here is what the compiler is actually objecting to. The value `list` returns must not borrow from the lock guard, because the guard is dropped when `list` returns. This is the run with `Json(&*notes)` instead of `Json(notes.clone())`:
+Cloning to make the compiler stop complaining is a habit to avoid, so here's what it's actually objecting to. The value `list` returns must not borrow from the lock guard, because the guard is dropped when `list` returns. This is the run with `Json(&*notes)` instead of `Json(notes.clone())`:
 
 <Session guide="axum" run="borrow-response" />
 
@@ -72,13 +74,27 @@ Go's standard library has the server and the client (`net/http`). The decoder le
 
 ## When a handler will not compile
 
-For a function to be a handler, the [`Handler` docs](https://docs.rs/axum/0.8.9/axum/handler/index.html) list the rules: it is an `async fn`, takes at most 16 arguments that implement `Send`, all but the last argument implement `FromRequestParts` and the last implements `FromRequest`, it returns something that implements `IntoResponse`, and "Returns a future that is `Send`." The same page says the most common way to break the last rule is to hold a `!Send` type across an `.await` ([Send and Sync](/learn/send-sync/) explains the trait). Break a rule and you may get a long `Handler<_, _>` error like the one in the gotcha below; I ran only the argument-order case. The `macros` feature adds `#[axum::debug_handler]`, which generates better error messages for the function it is on. This is the gotcha's code with the attribute added, and the feature turned on in `Cargo.toml`:
+Break one of axum's rules for handlers and you may get a long `Handler<_, _>` error that doesn't say which rule, like the one in the gotcha below. The [`Handler` docs](https://docs.rs/axum/0.8.9/axum/handler/index.html) list the rules. A handler:
+
+- is an `async fn`
+- takes at most 16 arguments that implement `Send`
+- has all but the last argument implement `FromRequestParts`, and the last implement `FromRequest`
+- returns something that implements `IntoResponse`
+- "Returns a future that is `Send`."
+
+The same page says the most common way to break the last rule is to hold a `!Send` type across an `.await` ([Send and Sync](/learn/send-sync/) explains the trait). I ran only the argument-order case.
+
+The `macros` feature adds `#[axum::debug_handler]`, which generates better error messages for the function it's on. This is the gotcha's code with the attribute added, and the feature turned on in `Cargo.toml`:
 
 <Files guide="axum" dir="debug" files={["Cargo.toml"]} />
 
 <Session guide="axum" run="debug-handler" />
 
 The attribute's message is the first error, in plain words. The long `Handler` error still comes after it in this run.
+
+## How often axum is depended on, next to actix-web and rocket
+
+On crates.io, on 25 October 2026, the "recent downloads" figure in its API was about 142 million for axum, against about 12 million for `actix-web`, 6.5 million for `warp` and 2.3 million for `rocket`. A download count includes every project that pulls the crate in indirectly, so it shows how often a framework is depended on, not how many people chose it.
 
 ## The same job in your language
 

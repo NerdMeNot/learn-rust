@@ -5,7 +5,11 @@ description: "Async Rust with Tokio: the runtime that runs your futures. Spawn t
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-Rust has `async` and `.await` built into the language, like Python, TypeScript and C#. (Kotlin builds on `suspend` functions in the language, and its `async { }` and `.await()` are functions of the kotlinx.coroutines library.) What it doesn't have built in is the runtime that runs them. You pick one, and Tokio is the one you will meet most (see [Do I have to use Tokio?](#do-i-have-to-use-tokio)). If futures and polling are new to you, [Async Basics](/learn/async-basics/) explains them first, with no runtime.
+Rust has `async` and `.await` built into the language, like Python, TypeScript and C#. What it doesn't have built in is the runtime that runs them. You pick one, and Tokio is the one you'll meet most (see [Do I have to use Tokio?](#do-i-have-to-use-tokio)).
+
+On this page you'll run two tasks at once and put a deadline on a slow call. Then you'll see three ways async code bites: a task that panics, a `select!` that quietly loses a message, and a lock that hangs the program.
+
+Kotlin is the odd one out: it builds on `suspend` functions in the language, and its `async { }` and `.await()` are functions of the kotlinx.coroutines library. If futures and polling are new to you, [Async Basics](/learn/async-basics/) explains them first, with no runtime.
 
 <Remember>An `async fn` returns a future that does nothing until you `.await` it or hand it to the runtime. `tokio::spawn` turns it into a task that runs on its own.</Remember>
 
@@ -26,7 +30,7 @@ Rust has `async` and `.await` built into the language, like Python, TypeScript a
 
 ## Errors, and what happens to a task
 
-Three things to know about tasks, all in this run:
+A task can fail in more ways than a function can. Three things to know, all in this run:
 
 - `?` works in an `async fn` that returns a `Result`, as in any other function ([Errors](/learn/errors/)).
 - `.await` on a `JoinHandle<T>` gives `Result<T, JoinError>`. Here `T` is itself a `Result`, so `good` and `bad` have two layers.
@@ -38,7 +42,11 @@ The panic message itself still goes to stderr. This run hides stderr with `2>/de
 
 ## `select!` drops the losers
 
-`select!` waits for several futures and returns when the first one finishes. Dropping the others is a cancellation, so it matters what a future had already done: [Async Basics](/learn/async-basics/#dropping-a-future-cancels-it) defines cancellation safety. In this run `slow_next` takes item 1 off the channel and then waits; the stop signal is already sent, so it wins and `slow_next` is dropped. Item 1 is gone, and only 2 and 3 are left. With `recv` as the branch, nothing was taken before the drop and the next `recv` still gets its message. (`biased;` makes `select!` poll the branches in the order written, so the output is the same every run. By default, the docs say, it picks a branch to check first at random.)
+`select!` waits for several futures and returns when the first one finishes. The others are dropped, and dropping is a cancellation, so it matters what a future had already done. [Async Basics](/learn/async-basics/#dropping-a-future-cancels-it) defines cancellation safety.
+
+In this run `slow_next` takes item 1 off the channel and then waits. The stop signal is already sent, so it wins and `slow_next` is dropped. Item 1 is gone, and only 2 and 3 are left. With `recv` as the branch, nothing was taken before the drop and the next `recv` still gets its message.
+
+(`biased;` makes `select!` poll the branches in the order written, so the output is the same every run. By default, the docs say, it picks a branch to check first at random.)
 
 <Files guide="tokio" dir="snippet-select" files={["src/main.rs"]} run="select" />
 
@@ -46,19 +54,25 @@ The [`select!` docs](https://docs.rs/tokio/1.54.1/tokio/macro.select.html) list 
 
 ## A lock held across an `.await`
 
-The gotcha at the bottom is the compile error you get from `spawn`. Without `spawn` there is no `Send` check, and the compiler accepts a std lock held across an `.await`. On a runtime with one thread it then hangs: the holder waits for its timer, and the asker's `lock()` blocks the only thread, so the timer is never polled. The step is run under `timeout 3`, and exit code 124 means the program was still running when it was stopped. [Async Basics](/learn/async-basics/#many-tasks-on-one-thread-and-blocking) shows the same hang without Tokio. The build output is left out.
+This one compiles and then hangs. The gotcha at the bottom is the compile error you get from `spawn`. Without `spawn` there is no `Send` check, and the compiler accepts a std lock held across an `.await`.
+
+On a runtime with one thread it then hangs: the holder waits for its timer, and the asker's `lock()` blocks the only thread, so the timer is never polled. The step is run under `timeout 3`, and exit code 124 means the program was still running when it was stopped. [Async Basics](/learn/async-basics/#many-tasks-on-one-thread-and-blocking) shows the same hang without Tokio. The build output is left out.
 
 <Files guide="tokio" dir="snippet-mutex-hang" files={["src/main.rs"]} run="mutex-hang" />
 
-`tokio::sync::Mutex` is the lock made for this. The [docs](https://docs.rs/tokio/1.54.1/tokio/sync/struct.Mutex.html) say its `lock` "is an async method so does not block, and the lock guard is designed to be held across .await points". This run does the gotcha's program with it (it compiles, even with `spawn`), then the holder and the asker, where the asker now waits its turn. The same page says "it is ok and often preferred to use the ordinary Mutex from the standard library in asynchronous code": the async mutex is more expensive, and what it adds is keeping the lock across an `.await`. Kotlin's kotlinx.coroutines has a `Mutex` whose [`lock` is a suspending function](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.sync/-mutex/) (docs only, not run here).
+`tokio::sync::Mutex` is the lock made for this. The [docs](https://docs.rs/tokio/1.54.1/tokio/sync/struct.Mutex.html) say its `lock` "is an async method so does not block, and the lock guard is designed to be held across .await points". This run does the gotcha's program with it (it compiles, even with `spawn`), then the holder and the asker, where the asker now waits its turn.
+
+Don't swap every lock for it, though. The same page says "it is ok and often preferred to use the ordinary Mutex from the standard library in asynchronous code": the async mutex is more expensive, and what it adds is keeping the lock across an `.await`. Kotlin's kotlinx.coroutines has a `Mutex` whose [`lock` is a suspending function](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.sync/-mutex/) (docs only, not run here).
 
 <Files guide="tokio" dir="snippet-tokio-mutex" files={["src/main.rs"]} run="tokio-mutex" />
 
 ## Do I have to use Tokio?
 
-No. Rust's `async` needs a runtime to drive it, and the language doesn't include one, so you choose a crate. By crates.io's numbers Tokio is far ahead of the other two runtimes I checked: on 25 October 2026 the `recent_downloads` field (the 90-day count) of [crates.io's API](https://crates.io/api/v1/crates/tokio) was 274,409,987 for `tokio`, against 11,769,534 for [`async-std`](https://crates.io/api/v1/crates/async-std) and 7,213,990 for [`smol`](https://crates.io/api/v1/crates/smol). The numbers change every day; open those URLs to see today's. A download count includes every project that pulls the crate in indirectly, so it shows how often Tokio is depended on, not how many people picked it. The [`async-std` README](https://github.com/async-rs/async-std) now says it "has been discontinued; use `smol` instead", and the [smol](https://github.com/smol-rs/smol) README describes it as "A small and fast async runtime."
+No. Rust's `async` needs a runtime to drive it, and the language doesn't include one, so you choose a crate. But the crates you'll meet build on Tokio: in this site's own `Cargo.lock` files, `axum` ([axum guide](/build/axum/)), `reqwest` (it appears in the axum guide's lock file), `tonic` ([gRPC guide](/build/grpc/)) and `sqlx-core` ([sqlx guide](/build/sqlx/), which turns Tokio on with its `runtime-tokio` feature) all list `tokio` as a dependency.
 
-The crates you will meet build on Tokio: in this site's own `Cargo.lock` files, `axum` ([axum guide](/build/axum/)), `reqwest` (it appears in the axum guide's lock file), `tonic` ([gRPC guide](/build/grpc/)) and `sqlx-core` ([sqlx guide](/build/sqlx/), which turns Tokio on with its `runtime-tokio` feature) all list `tokio` as a dependency.
+By crates.io's numbers Tokio is far ahead of the other two runtimes I checked. On 25 October 2026 the `recent_downloads` field (the 90-day count) of [crates.io's API](https://crates.io/api/v1/crates/tokio) was 274,409,987 for `tokio`, against 11,769,534 for [`async-std`](https://crates.io/api/v1/crates/async-std) and 7,213,990 for [`smol`](https://crates.io/api/v1/crates/smol). The numbers change every day; open those URLs to see today's. A download count includes every project that pulls the crate in indirectly, so it shows how often Tokio is depended on, not how many people picked it.
+
+The [`async-std` README](https://github.com/async-rs/async-std) now says it "has been discontinued; use `smol` instead", and the [smol](https://github.com/smol-rs/smol) README describes it as "A small and fast async runtime."
 
 ## The same job in your language
 
@@ -78,7 +92,7 @@ Each cell below is the Rust program's job: two tasks, two at once, then a 50 ms 
 
 <Session guide="tokio" run="langs" />
 
-In Python and Rust the slow call is stopped at the deadline: Python printed that it was cancelled, and the [`timeout` docs](https://docs.rs/tokio/1.54.1/tokio/time/fn.timeout.html) say that after the deadline "the future is canceled". In TypeScript the slow call was already running and `Promise.race` did not stop it. I did not check what happens to the slow call in the Java and C# runs.
+The surprise is TypeScript. In Python and Rust the slow call is stopped at the deadline: Python printed that it was cancelled, and the [`timeout` docs](https://docs.rs/tokio/1.54.1/tokio/time/fn.timeout.html) say that after the deadline "the future is canceled". In TypeScript the slow call was already running and `Promise.race` did not stop it. I did not check what happens to the slow call in the Java and C# runs.
 
 ## Try it yourself
 

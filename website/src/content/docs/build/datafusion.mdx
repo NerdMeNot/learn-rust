@@ -5,7 +5,11 @@ description: "DataFusion is a query engine you embed in your own program. Regist
 
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-DataFusion is a query engine you embed in your own program: you give it Parquet or CSV files, and it answers SQL. The [crate docs](https://docs.rs/datafusion/55.2.0/datafusion/) call it "an extensible query engine written in Rust that uses Apache Arrow as its in-memory format". Its [FAQ](https://datafusion.apache.org/user-guide/faq.html) says how its authors see the neighbours: DuckDB is mostly used directly as a database, while DataFusion is "designed to be embedded"; Polars is also written in Rust and uses the Arrow memory model, but has fewer extension points. That is the project describing itself, not a comparison I ran. Polars' own [docs](https://docs.pola.rs/user-guide/concepts/data-types-and-structures/) say it uses the Arrow columnar format too, and the [DataFusion introduction page](https://datafusion.apache.org/user-guide/introduction.html) lists InfluxDB among its known users.
+You have a folder of Parquet or CSV files and a question about them, and you'd like to ask it in SQL from inside your own Rust program, without a separate database. That's DataFusion: a query engine you embed in your program. You give it the files, and it answers SQL. The [crate docs](https://docs.rs/datafusion/55.2.0/datafusion/) call it "an extensible query engine written in Rust that uses Apache Arrow as its in-memory format".
+
+By the end of this page you'll have queried a Parquet file two ways, read the plan to see which data the engine skipped, and seen the one dependency mistake that's tempting to make here.
+
+How it sees its neighbours, in its own [FAQ](https://datafusion.apache.org/user-guide/faq.html): DuckDB is mostly used directly as a database, while DataFusion is "designed to be embedded"; Polars is also written in Rust and uses the Arrow memory model, but has fewer extension points. That is the project describing itself, not a comparison I ran. Polars' own [docs](https://docs.pola.rs/user-guide/concepts/data-types-and-structures/) say it uses the Arrow columnar format too, and the [DataFusion introduction page](https://datafusion.apache.org/user-guide/introduction.html) lists InfluxDB among its known users.
 
 <Remember>Register a file as a table, then ask questions in SQL or with the DataFrame API.</Remember>
 
@@ -22,7 +26,7 @@ Both queries end in a sort, so the rows come out in the same order on every run.
 - **Two ways to ask:** a SQL string, or DataFrame calls (`filter`, `select`, `sort`). The [`DataFrame` docs](https://docs.rs/datafusion/55.2.0/datafusion/dataframe/struct.DataFrame.html) say most DataFrame methods only build up a plan (the steps DataFusion will take; [What the plan says](#what-the-plan-says) shows one), and that `collect` runs it "using the same DataFusion planning and execution process used to execute SQL".
 - **It is async, and runs on Tokio.** That is why `main` is `#[tokio::main]` and the calls that do the work (`register_parquet`, `sql`, `show`) end in `.await`; `filter`, `select` and `sort` only build the plan, so they do not. The crate docs say DataFusion runs each plan on multiple cores "using a Tokio Runtime as a thread pool", with the number of partitions (pieces of the data that can be processed side by side) set by `target_partitions`, which "defaults to the number of CPU cores". For Tokio itself see the [Tokio guide](/build/tokio/); for the idea of a future see [Async Basics](/learn/async-basics/).
 - **Use DataFusion's copies of Arrow and Parquet** (`datafusion::arrow`, `datafusion::parquet`), as the program does. The crate docs list both as re-exports. The section on adding your own `arrow` crate shows what goes wrong otherwise.
-- **The first build is big.** The lock file lists 286 packages, including this program:
+- **The first build is big.** Plan for it. The lock file lists 286 packages, including this program:
 
 <Session guide="datafusion" run="tree" />
 
@@ -30,7 +34,9 @@ I did not time the build. After the examples on this page were built, the debug 
 
 ## What the plan says
 
-A plan is the list of steps the engine will run; the *logical* plan says what to compute, the *physical* plan says how, and the *optimizer* rewrites the first before the second is made ([Reading explain plans](https://datafusion.apache.org/user-guide/explain-usage.html) describes the lines). Whether DataFusion skips the columns and row groups a query does not need is something you can check. `examples/explain.rs` writes the same five rows with two rows per row group, asks the same question in SQL and with DataFrame calls, and prints the plans. A row group is, in the words of the [Parquet concepts page](https://parquet.apache.org/docs/concepts/), "a logical horizontal partitioning of the data into rows".
+Does DataFusion really skip the columns and row groups a query doesn't need? You can check, by reading the plan. A plan is the list of steps the engine will run: the *logical* plan says what to compute, the *physical* plan says how, and the *optimizer* rewrites the first before the second is made ([Reading explain plans](https://datafusion.apache.org/user-guide/explain-usage.html) describes the lines).
+
+`examples/explain.rs` writes the same five rows with two rows per row group, asks the same question in SQL and with DataFrame calls, and prints the plans. A row group is, in the words of the [Parquet concepts page](https://parquet.apache.org/docs/concepts/), "a logical horizontal partitioning of the data into rows".
 
 <Files guide="datafusion" dir="rust" files={["examples/explain.rs"]} run="plans" />
 
@@ -51,7 +57,9 @@ What the run showed:
 
 ## Adding your own `arrow` crate
 
-`cargo add arrow` is a natural thing to type. On 25 October 2026 the newest release on crates.io was 60.0.0, while DataFusion 55.2.0 depends on `arrow ^59.2.0` ([docs.rs dependency list](https://docs.rs/datafusion/55.2.0/datafusion/)) and the lock file has 59.3.1 (the `tree` output above prints `arrow v59.3.1`). Those are Arrow's version numbers, not DataFusion's: DataFusion is 55.2.0. Two versions of a crate are two different crates to the compiler, so a `RecordBatch` from one is not a `RecordBatch` from the other. The session below builds a shorter program than the one above, not the main program: it has `arrow = "=60.0.0"` added to `Cargo.toml`, takes its imports from `arrow` instead of `datafusion::arrow`, and hands one column to `register_batch`:
+`cargo add arrow` is a natural thing to type, and it can break your build. On 25 October 2026 the newest release on crates.io was 60.0.0, while DataFusion 55.2.0 depends on `arrow ^59.2.0` ([docs.rs dependency list](https://docs.rs/datafusion/55.2.0/datafusion/)) and the lock file has 59.3.1 (the `tree` output above prints `arrow v59.3.1`). Those are Arrow's version numbers, not DataFusion's: DataFusion is 55.2.0.
+
+Two versions of a crate are two different crates to the compiler, so a `RecordBatch` from one is not a `RecordBatch` from the other. The session below builds a shorter program than the one above, not the main program: it has `arrow = "=60.0.0"` added to `Cargo.toml`, takes its imports from `arrow` instead of `datafusion::arrow`, and hands one column to `register_batch`:
 
 <Files guide="datafusion" dir="fixes" files={["two-arrows.Cargo.toml", "two-arrows.rs"]} run="two-arrows" />
 
@@ -72,7 +80,9 @@ Only Python ran for this page. The other rows only name tools, and I did not run
 | C | [the DuckDB C API](https://duckdb.org/docs/2.0/clients/c/overview.html) | no |
 | C++ | [Arrow C++](https://arrow.apache.org/docs/cpp/) (with its Acero engine); [DuckDB's C++ API](https://duckdb.org/docs/2.0/clients/cpp.html) | no |
 
-The runner image has Python but no pip, so `setup.sh` downloads pip and installs the packages from `requirements.txt` into a scratch folder. **This session needs internet access and cannot be reproduced offline**: with the network switched off, `setup.sh` failed at its first step (`curl` could not resolve `bootstrap.pypa.io`). Only the five packages in `requirements.txt` are pinned; `get-pip.py` is fetched unpinned and run as downloaded, and the packages' own dependencies are not pinned either, so a later run may install different versions (the script prints the five it got). On your own machine, a virtual environment and `pip install -r requirements.txt` do the same job. `compare.py` writes the same five rows to Parquet and asks each library for the total per city:
+`compare.py` writes the same five rows to Parquet and asks each library for the total per city. On your own machine, a virtual environment and `pip install -r requirements.txt` set it up.
+
+**This session needs internet access and cannot be reproduced offline.** The runner image has Python but no pip, so `setup.sh` downloads pip and installs the packages from `requirements.txt` into a scratch folder; with the network switched off, `setup.sh` failed at its first step (`curl` could not resolve `bootstrap.pypa.io`). Only the five packages in `requirements.txt` are pinned. `get-pip.py` is fetched unpinned and run as downloaded, and the packages' own dependencies are not pinned either, so a later run may install different versions (the script prints the five it got).
 
 <Files guide="datafusion" dir="py" files={["compare.py", "setup.sh", "requirements.txt"]} lang="python" run="python" />
 

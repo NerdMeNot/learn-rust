@@ -5,7 +5,15 @@ description: "sqlx lets you write plain SQL from async Rust, with a connection p
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-sqlx lets you write plain SQL from async Rust, with a connection pool and results mapped onto your structs. Its README lists PostgreSQL, MySQL, MariaDB and SQLite, and says it is not an ORM. This page uses SQLite in memory, so the main program needs no database server and leaves nothing to clean up. It does need a Rust toolchain; the last section also needs the `sqlite3` command-line tool and `cargo install sqlx-cli` (which compiles sqlx-cli too; I did not time it), and the Go, Python and TypeScript programs need those runtimes. The program is `async`, run by Tokio: [Async Basics](/learn/async-basics/#the-standard-library-has-no-runtime) explains why a runtime is needed, and the [Tokio guide](/build/tokio/) shows one. The `?` on each call is the lesson's [pass the error up](/learn/errors/#-pass-the-error-up); [Errors in real apps](/build/app-errors/) covers combining `sqlx::Error` with your own error types.
+You want to write real SQL, not learn an ORM's way of saying it, and you want the rows to land in your structs. sqlx does that from async Rust, with a connection pool. Its README lists PostgreSQL, MySQL, MariaDB and SQLite, and says it is not an ORM. By the end of this page you'll have a small notes database, and you'll have watched sqlx turn a misspelled column into a build error.
+
+The page uses SQLite in memory, so the main program needs no database server and leaves nothing to clean up. You'll need:
+
+- a Rust toolchain
+- for the last section, the `sqlite3` command-line tool and `cargo install sqlx-cli` (which compiles sqlx-cli too; I did not time it)
+- for the Go, Python and TypeScript programs, those runtimes.
+
+The program is `async`, run by Tokio: [Async Basics](/learn/async-basics/#the-standard-library-has-no-runtime) explains why a runtime is needed, and the [Tokio guide](/build/tokio/) shows one. The `?` on each call is the lesson's [pass the error up](/learn/errors/#-pass-the-error-up); [Errors in real apps](/build/app-errors/) covers combining `sqlx::Error` with your own error types.
 
 <Remember>Write SQL, `bind` the values, and `query_as` the rows straight into a struct.</Remember>
 
@@ -13,13 +21,13 @@ sqlx lets you write plain SQL from async Rust, with a connection pool and result
 
 <Files guide="sqlx" dir="rust" files={["Cargo.toml"]} />
 
-The first build compiles sqlx and everything under it, including a copy of SQLite: the `sqlite` feature bundles it and links it into your program (the README says "bundled and statically-linked"), so expect it to take a while.
+Expect the first build to take a while. It compiles sqlx and everything under it, including a copy of SQLite: the `sqlite` feature bundles it and links it into your program (the README says "bundled and statically-linked").
 
 <Files guide="sqlx" dir="rust" files={["src/main.rs"]} run="run" />
 
 - **Pools.** `SqlitePoolOptions::new().connect(...)` gives you a pool. The docs say `Pool` is `Send`, `Sync` and `Clone`, that cloning is cheap because it is a reference-counted handle, and that you create it once and share it. Go's `*sql.DB` is the same idea: its docs call it "a pool of zero or more underlying connections", safe for concurrent use. For PostgreSQL, turn on the `postgres` feature and use `PgPoolOptions`.
 - **Bind your values.** `.bind(text)` sends the value separately from the SQL text. The docs say a bound value "is entirely separate from the query and does not affect its syntax". The placeholder depends on the database: the docs use `$1`, `$2` for PostgreSQL and SQLite, and `?` for MySQL and MariaDB (SQLite also accepts `?`).
-- **`#[derive(FromRow)]`** fills each field from the column with the same name (the docs: calls to `Row::try_get` using each field's name), like an ORM's row mapping, without the ORM. `#[sqlx(rename = "...")]` handles a column with a different name.
+- **`#[derive(FromRow)]`** fills each field from the column with the same name (the docs: calls to `Row::try_get` using each field's name). That's an ORM's row mapping, without the ORM. `#[sqlx(rename = "...")]` handles a column with a different name.
 - **Migrations.** The `sqlx-cli` tool keeps SQL files in a `migrations/` folder: `sqlx migrate add <name>` creates one and `sqlx migrate run` runs the pending ones (its README). The program can also embed and run the folder itself, as the last task below does.
 
 ## The same job in your language
@@ -39,7 +47,7 @@ I wrote the same notes program for the SQLite that the image has for Go, Python 
 
 All three programs print the same three lines as the Rust one (they are the tabs in the [gotcha](#gotcha) below). They differ in how a row reaches your code: Go's `Scan` fills variables in column order, Python's `sqlite3.Row` is read by column name, and Node returns objects keyed by column name that the program casts to its `Note` type (TypeScript does not check that cast). Rust's `FromRow` names the fields once and sqlx fills them. Each program also passes its values as separate arguments (`?` in all three).
 
-The next runs misspell the column `text` as `txt`. In all three the program ran up to the query and failed there. Python, `tsc` and `go run` had no complaint before that. (The TypeScript output is Node's stack trace for the version in the image; yours will differ.)
+Now misspell the column `text` as `txt`. In all three languages the program ran up to the query and failed there. Python, `tsc` and `go run` had no complaint before that. (The TypeScript output is Node's stack trace for the version in the image; yours will differ.)
 
 <Session guide="sqlx" run="typos" />
 
@@ -49,11 +57,13 @@ The next runs misspell the column `text` as `txt`. In all three the program ran 
 
 Each task replaces `src/main.rs` with the program shown. I ran all of them in the image.
 
-1. **Do pooled connections share the in-memory database?** The pool below holds three connections at once and asks each one whether the `notes` table exists. With sqlx's `sqlite::memory:` all three said yes. (If each connection had its own empty database, at least one of the three would have said no.) The reason is in the source of `sqlx-sqlite` 0.9.0: it rewrites `sqlite::memory:` into a named, shared-cache in-memory database, so every connection in the pool opens the same one. The Go program in the table calls `SetMaxOpenConns(1)` and its comment says that is so every statement sees the same in-memory database; I did not run it without that line, so I only report the comment. The `max_connections(1)` in tasks 2 and 4 is not needed for that reason, because of the sharing above; it just keeps those snippets to one connection.
+1. **Do pooled connections share the in-memory database?** You'd worry that each connection gets its own empty database. The pool below holds three connections at once and asks each one whether the `notes` table exists. With sqlx's `sqlite::memory:` all three said yes. (If each connection had its own empty database, at least one of the three would have said no.)
+
+   The reason is in the source of `sqlx-sqlite` 0.9.0: it rewrites `sqlite::memory:` into a named, shared-cache in-memory database, so every connection in the pool opens the same one. So the `max_connections(1)` in tasks 2 and 4 isn't needed for sharing; it only keeps those snippets to one connection. The Go program in the table calls `SetMaxOpenConns(1)` and its comment says that is so every statement sees the same in-memory database; I did not run it without that line, so I only report the comment.
 
    <Files guide="sqlx" dir="snippet-pool" files={["src/main.rs"]} run="pool" />
 
-2. **Paste a value into the SQL instead of binding it.** First a version people often write, with `format!` and a `String`. In sqlx 0.9 it does not compile, because `query` takes only a `&'static str` unless you wrap the text in `AssertSqlSafe` to say you checked it:
+2. **Paste a value into the SQL instead of binding it.** This is the SQL-injection mistake. First a version people often write, with `format!` and a `String`. In sqlx 0.9 it does not compile, because `query` takes only a `&'static str` unless you wrap the text in `AssertSqlSafe` to say you checked it:
 
    <Files guide="sqlx" dir="snippet-format" files={["src/main.rs"]} />
    <Session guide="sqlx" run="format" />
@@ -74,13 +84,17 @@ Each task replaces `src/main.rs` with the program shown. I ran all of them in th
 
 ## Making the checked macro build
 
-The macros need to ask a database about your query at build time. The `query!` docs give two ways to provide that (`query_as!`, which the gotcha uses, works the same way), and I ran both.
+The checked macros catch a wrong column before the program runs, and the price is that they need to ask a database about your query at build time. The `query!` docs give two ways to provide that (`query_as!`, which the gotcha uses, works the same way), and I ran both.
 
 **1. Point `DATABASE_URL` at a database that has the tables.** The session makes a SQLite file, `build.db`, with the `sqlite3` command-line tool and builds with `DATABASE_URL=sqlite:build.db` (the docs say a `.env` file works too). That file exists only for the compiler. The program still creates its own in-memory database when it runs. Then `sed` misspells `text` as `txt` and the build fails with the database's own message:
 
 <Session guide="sqlx" run="macro-db" />
 
-**2. Save the answers, and build without a database.** `cargo sqlx prepare` comes from `sqlx-cli`. The session installs it with only the `sqlite` feature, so it builds one driver instead of the default three (its README lists the plain `cargo install sqlx-cli` and the `--features` forms), and with `--quiet` to keep the output short. It connects to `build.db`, writes a JSON file into `.sqlx` (here one, for the page's one query), and then the session deletes `build.db` and builds. The build succeeded with no database in sight, from `.sqlx` alone. The docs say to commit `.sqlx` and to run `cargo sqlx prepare --check` in CI, to catch a file that is out of date. If `DATABASE_URL` is set, it wins over `.sqlx`; the sqlx-cli README says `SQLX_OFFLINE=true` forces offline mode.
+**2. Save the answers, and build without a database.** `cargo sqlx prepare` comes from `sqlx-cli`. It connects to `build.db` and writes a JSON file into `.sqlx` (here one, for the page's one query). Then the session deletes `build.db` and builds. The build succeeded with no database in sight, from `.sqlx` alone.
+
+The docs say to commit `.sqlx` and to run `cargo sqlx prepare --check` in CI, to catch a file that is out of date. If `DATABASE_URL` is set, it wins over `.sqlx`; the sqlx-cli README says `SQLX_OFFLINE=true` forces offline mode.
+
+The session installs sqlx-cli with only the `sqlite` feature, so it builds one driver instead of the default three (its README lists the plain `cargo install sqlx-cli` and the `--features` forms), and with `--quiet` to keep the output short:
 
 <Session guide="sqlx" run="prepare" />
 
