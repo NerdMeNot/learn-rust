@@ -1,148 +1,375 @@
 ---
-title: "Project: a multi-crate shop"
-description: "Build a Rust Cargo workspace of four crates (core, storage, api, cli) with a feature-flagged backend, shared lints and dependencies, and tests in every crate."
+title: "One lowercase SKU broke the whole shop: from one Rust crate to a workspace"
+description: "Split a one-crate Rust shop into a Cargo workspace and break it for real: privacy leaks, rebuilds, a dependency cycle, feature unification and semver."
+sidebar:
+  label: "A multi-crate shop"
 ---
 
+import { Aside } from '@astrojs/starlight/components'
 import { Files, Remember, Session, Tree } from '../../../components/guide'
 
-[Project structure](/further/project-structure/) explained workspaces, features and lints one at a time. This page uses all three on one small program. The shop keeps a catalog of products, answers requests such as `GET TEA` and `TOTAL TEA:2 MUG`, and runs from the command line. It is split into four crates so that each one has a single job and depends only on the crates below it.
+Someone adds a product to your shop with the SKU `tea` instead of `TEA`. The shop says `201 stored`. On the next request it says `500 storage failed`, and so does every request after that, for every product and every customer, until somebody opens the data file and fixes a line by hand. Your SKU rules were checked, tested, and skipped, by one function in the same crate that was allowed to skip them.
 
-<Remember>Put the types and traits everyone shares in the bottom crate, which depends on nothing. Put each implementation in its own crate, and put the choice of implementation in the program at the top.</Remember>
+This article starts with that shop, a few hundred lines of Rust in one crate, and turns it into a Cargo workspace of five crates. Not because a workspace looks tidier, but because each split stops something you'll watch go wrong on this page: a rule one module could walk around, a one-line change that recompiles everything, a type nobody outside its crate can read, a test that ties two crates into a knot, a feature flag that quietly puts demo data into the real program, and a new trait method that breaks code you can't see.
 
-The sessions below are real runs in the course image (Rust 1.99.1). The first build needs network to read the crates.io index, and the first build with the `file` feature on downloads `serde_json` and the four crates under it. `Cargo.lock` is committed, so a later build gets the same versions. Paths in the output are shown as `/home/you/shop`.
+By the end you'll have a workspace where the compiler enforces who may touch what, Cargo rebuilds only what a change can affect, every feature combination gets built, and a tool tells you when a change to a published crate needs a new version number. Every output on the page is a real run.
 
-<Tree guide="project-shop" dir="rust" name="shop" title="Project layout" notes={{"Cargo.toml":"the workspace: members, shared package settings, dependencies and lints","rustfmt.toml":"formatter settings","crates/core/src/catalog.rs":"the Catalog trait","crates/storage/src/file.rs":"only built with the file feature","crates/storage/tests/contract.rs":"one set of checks, run on each backend","crates/api/src/lib.rs":"requests in, statuses out","crates/cli/src/main.rs":"the program, named shop","crates/cli/tests/script.rs":"runs the real program","Cargo.lock":"committed"}} />
+<Remember>A crate is a wall the compiler enforces and the unit Cargo rebuilds. Draw your crates where you want both.</Remember>
 
-## The workspace file
+## The shop, in one crate
 
-The root `Cargo.toml` has no `[package]`. It lists the members, and it holds the three things the members share, so each is written once.
+The shop keeps a catalog of products and answers requests in plain text: `PUT TEA 450 Green tea, 100 g` stores a product at 4.50, `GET TEA` shows it, `LIST` shows them all, `TOTAL TEA:2 MUG` prices an order. With `--db FILE` the catalog lives in a file, one JSON object per line. Otherwise it lives in memory for the length of the run.
 
-<Files guide="project-shop" dir="rust" files={["Cargo.toml","rustfmt.toml"]} />
+Here it is the way most Rust programs start: one package, one binary, a module per idea. `main.rs` declares them all:
 
-`[workspace.package]` carries the version, edition, minimum Rust version and license; every member inherits them. `[workspace.dependencies]` carries the version of `serde_json` and the paths of the three library crates, so a member writes `shop-core = { workspace = true }`. `[workspace.lints]` sets the lint levels; each member opts in with `[lints] workspace = true`. The package names start with `shop-` on purpose. A package called `core` can be confused with the standard library's crate of that name, and Cargo warns when you create one:
+<Files guide="project-shop" dir="mono" files={["Cargo.toml", "src/main.rs", "src/product.rs", "src/api.rs"]} />
+
+It works:
+
+<Session guide="project-shop" run="mono-run" only={[0]} />
+
+Look at `product.rs`. A `Sku` is "3 to 12 characters of `A-Z`, `0-9` or `-`", and the way to make one from text is `parse`, which checks. Except the field is `pub(crate)`. In a binary that's the habit: nothing outside the crate can see anything anyway, so `pub(crate)` reads as "public" and costs nothing. It also means any module in the crate can write `Sku(anything)`.
+
+`api.rs` does, on line 50, under a comment that was true when someone wrote it: SKUs come from the admin tool, already checked. Then someone typed one by hand.
+
+## One lowercase SKU, and every request is a 500
+
+<Session guide="project-shop" run="mono-run" only={[1, 2]} />
+
+The shop stored a product it can never show you. `LIST` prints `tea`. `GET tea` is refused, because `GET` does call `parse`. And the tests are green: all seven pass, including `sku_rules`, which tests `parse` thoroughly. Nobody tests the code that doesn't call it.
+
+In memory, that's a ghost product until the program exits. Now do the same with the file catalog:
+
+<Session guide="project-shop" run="mono-file" />
+
+The file loader is careful. It reads every line back through `parse` and refuses a line that isn't a valid product. So the one bad line written by the careless path makes the careful path refuse the whole file. `LIST` fails, `GET MUG` fails, everything fails with status 500 until someone edits `shop.jsonl` by hand. One lowercase SKU took down the catalog.
+
+The bug is one line, and you could fix that line. But the reason it could happen is structural. Inside one crate, `pub(crate)` is the only wall there is, and it's a wall with every door open: every module can reach into every other module's fields. The compiler won't stop the next shortcut either.
+
+## And every change rebuilds all of it
+
+There's a second cost to one crate, and you pay it every day. Change one line of the program, the message `--db` prints when the file name is missing, and ask Cargo what it rebuilt. `cargo build -v` prints a line for every package: `Fresh` if Cargo could skip it, `Dirty` with the reason if it couldn't.
+
+<Session guide="project-shop" run="mono-rebuild" />
+
+`serde_json` and the four crates under it are fresh: Cargo built them once and keeps them. Then there's `shop`, dirty because `src/main.rs` changed, and that's all 493 lines of it. Cargo's unit of work is the crate. It hands `rustc` the whole crate, from its root. Incremental compilation (on by default in debug builds) lets `rustc` reuse some of its earlier work inside a crate, but Cargo can't skip any part of one.
+
+On 493 lines you won't feel it. The shape is what matters, because it doesn't change as the crate grows: a one-line change in the command-line parsing recompiles the money arithmetic, the storage code and the API, every time, for everyone on the team. A crate is the smallest thing Cargo will skip.
+
+## Four crates, and the compiler finally says no
+
+So split it, along the lines the modules already drew, with one rule: **each crate depends only on crates below it.**
+
+- `shop-core` at the bottom: `Money`, `Sku`, `Product`, `Error`, and the `Catalog` trait that says what a catalog can do without saying where products live. It depends on nothing.
+- `shop-storage`: the two catalogs, `MemoryCatalog` and `FileCatalog`. Depends on `shop-core`.
+- `shop-api`: requests in, statuses out. Depends on `shop-core` only. It holds a `Box<dyn Catalog>` and never learns which kind ([trait objects](/learn/trait-objects/#generics-or-dyn)).
+- `shop-cli`: the program, the one place that picks a concrete catalog. Depends on all three.
+
+The packages are called `shop-core` and not `core` on purpose. A package named `core` can be confused with the standard library's crate of that name, and Cargo says so:
 
 <Session guide="project-shop" run="name-core" />
 
-The directory is still `crates/core`. Only the package name matters to Cargo and to `use` paths, which write `shop_core`.
+The directory can still be `crates/core`; only the package name matters to Cargo and to `use` paths, which write `shop_core`.
 
-## Step 1: `shop-core`, the domain
+Moving the files is mechanical. `catalog.rs`, `error.rs`, `money.rs` and `product.rs` go into `crates/core/src/`, and `lib.rs` re-exports the names other crates need ([re-exports](/learn/modules/#re-exports)). Every `use crate::...` that now crosses a crate boundary becomes `use shop_core::...`, and every `pub(crate)` that another crate needs becomes `pub`. The `Sku` field you leave private: `pub struct Sku(String);`. Then build the program:
 
-The bottom crate has the shop's vocabulary: `Money` (whole cents), `Sku` (a text checked against the SKU rules when it is built), `Product`, an `Error` enum and the `Catalog` trait. Its manifest has no `[dependencies]` section at all. The file `lib.rs` keeps the modules private and re-exports the names callers need, as [Modules](/learn/modules/#re-exports) describes.
+<Session guide="project-shop" run="split-sku" />
 
-<Files guide="project-shop" dir="rust" files={["crates/core/Cargo.toml","crates/core/src/lib.rs","crates/core/src/catalog.rs","crates/core/src/product.rs","crates/core/src/error.rs","crates/core/src/money.rs"]} />
+There's the shortcut, refused. `shop-api` is now another crate, `Sku`'s field is private to `shop-core`, and a tuple struct with a private field can't be built from outside. The note points at the exact field. The comment about the admin tool didn't matter; the compiler doesn't read comments.
 
-Two choices are worth noticing. `Catalog` is a trait with `get`, `put` and `list`, and nothing in `shop-core` says where products are kept ([Traits](/learn/traits/#defining-a-trait-and-implementing-it)). And `order_total` takes `&dyn Catalog`, so it runs against any implementation. Its tests build a throwaway `Fixed` catalog inside the test module, so `shop-core` is tested without any storage crate. The error type is a plain enum marked `#[non_exhaustive]`, which [Project structure](/further/project-structure/#what-the-library-shows-and-what-it-keeps) explains, and [Errors in applications](/build/app-errors/) covers how a program on top handles it.
+The fix is the one-line change you'd have made anyway, `let sku: Sku = sku.parse()?;`. The difference is that it's no longer a matter of discipline. No crate but `shop-core` can make a `Sku` without going through `parse`, today or after the next refactor. Here's the program after the split, getting the request that broke the old one:
 
-<Session guide="project-shop" run="core" />
+<Session guide="project-shop" run="split-done" />
 
-The last block is a doc test: the example in the comment on `Sku` is compiled and run.
+`400 invalid SKU "tea"`. Nothing stored, nothing poisoned, and the correct `TEA` goes in fine. The exit status is 1 because one request in the script failed.
 
-## Step 2: `shop-storage`, one backend always and one behind a feature
+If you come from Kotlin or C#, a crate is your module or assembly, and `pub(crate)` is `internal`. The lesson is the same in every language that has one: the boundary the compiler enforces is the one between compilation units, so put your rules on that boundary.
 
-The storage crate implements `Catalog` twice. `MemoryCatalog` is always built. `FileCatalog` stores one JSON object per line in a file and needs `serde_json`, so it is a feature. The dependency is marked `optional = true`, and `file = ["dep:serde_json"]` ties the feature to it. `#[cfg(feature = "file")]` hides the module and its re-export when the feature is off ([Features](/further/project-structure/#features)).
+## The type nobody outside could read
 
-<Files guide="project-shop" dir="rust" files={["crates/storage/Cargo.toml","crates/storage/src/lib.rs","crates/storage/src/memory.rs","crates/storage/src/file.rs"]} />
+The split found the second leak only once the first was fixed. `api.rs` had `pub(crate) struct Response` with `pub(crate)` fields, which in the one-crate program was as public as anything got. During the split you made `Api`, `Api::new` and `Api::handle` public, because the program calls them by name. `Response` it never names; it just reads `response.status`. So `Response` stayed `pub(crate)`, and `shop-api` compiles, with one warning you're free to scroll past. Then the program that uses it:
 
-Both must behave the same, so `tests/contract.rs` holds one function, `contract(&dyn Catalog)`, and runs it on each backend. The second test exists only when the feature is on.
+<Session guide="project-shop" run="split-response" />
 
-<Files guide="project-shop" dir="rust" files={["crates/storage/tests/contract.rs"]} />
+`handle` is public and returns a `Response`. The program can call it, get a value, and do nothing with it: the type is crate-private, so its fields are invisible outside `shop-api`. The library built. The leak showed up only in the crate that used it, and that's the order you'd find out if `shop-api` had been published: from somebody else's error message.
 
-Run the crate's tests twice:
+`rustc` has a lint for this, `private_interfaces`, on by default as a warning. It "detects types in a primary interface of an item, that are more private than the item itself" ([rustc lints](https://doc.rust-lang.org/rustc/lints/listing/warn-by-default.html#private-interfaces)). A warning in a crate that builds is easy to miss. In a workspace you can make it an error in every crate at once, in one place:
 
-<Session guide="project-shop" run="storage" />
+<Files guide="project-shop" dir="v0.1.0" files={["Cargo.toml"]} />
 
-The first run has one contract test and the second has two. With the feature off, the item is not just unused but absent, and the compiler says why when you ask for it. This run builds a file `crates/api/examples/gated.rs` in `shop-api` (the next step's crate) that imports `FileCatalog` without the feature:
+That's the root `Cargo.toml` of the workspace. It has no `[package]` of its own. It lists the members and holds what they share, so each thing is written once:
 
-<Files guide="project-shop" dir="fixes" files={["gated.rs"]} />
+- `[workspace.package]` carries the version, edition, minimum Rust version and license. Each member writes `version.workspace = true` and so on.
+- `[workspace.dependencies]` carries every dependency's version, and the paths of the library crates, so a member writes `shop-core = { workspace = true }`.
+- `[workspace.lints]` sets the lint levels: `unsafe_code` is forbidden, `missing_docs` warns, Clippy's `dbg_macro` warns, and now `private_interfaces` is denied. Each member opts in with `[lints] workspace = true`.
 
-<Session guide="project-shop" run="gated" />
+Here are two members, the API and the program:
 
-That message names the feature, which a plain "not found" would not.
+<Files guide="project-shop" dir="rust" files={["crates/api/Cargo.toml", "crates/cli/Cargo.toml"]} />
 
-## Step 3: `shop-api`, requests in and statuses out
+`shop-api` has `shop-storage` only under `[dev-dependencies]`: its tests run against a `MemoryCatalog`, but the library itself depends on no backend. With the lint denied, the same `Response` fails where it's written, not where it's used:
 
-The API crate turns a text request into a `Response` with a number and a body. It holds a `Box<dyn Catalog>` rather than a generic parameter, because the program at the top decides at run time which backend to give it ([Generics or `dyn`?](/learn/trait-objects/#generics-or-dyn)). There is no network code: a real server would call `Api::handle` for each request it reads, and the tests call it directly. A `match` on a slice pattern ([Patterns](/learn/patterns/)) picks the request, and `?` passes each `Error` up to `handle`, which turns it into a status.
+<Session guide="project-shop" run="split-deny" />
 
-<Files guide="project-shop" dir="rust" files={["crates/api/src/lib.rs","crates/api/Cargo.toml"]} />
-
-`shop-storage` appears only under `[dev-dependencies]`: the tests use `MemoryCatalog`, but the library does not depend on any backend. The graph below shows that.
-
-<Session guide="project-shop" run="api" />
-
-## Step 4: `shop-cli`, choosing the backend
-
-The program is the one place that knows the concrete types. Its own feature, `file = ["shop-storage/file"]`, passes the switch down to the storage crate. With the feature on, `--db FILE` opens a `FileCatalog`. With it off, the same flag prints a message that says which feature is missing. Without `--db` the catalog lives in memory and the requests come from the command line or, when none are given, from standard input. The exit status is 0 when every request succeeded, 1 when one returned a status of 400 or more, and 2 when `--db` cannot be used (no file name, or the feature is off).
-
-<Files guide="project-shop" dir="rust" files={["crates/cli/Cargo.toml","crates/cli/src/main.rs"]} />
-
-With the feature off, a script on standard input works against memory, and a request for a product that is not there prints `404 ...` and exits with 1. The `--db` flag is refused:
-
-<Session guide="project-shop" run="cli" />
-
-With the feature on, the data survives between runs because it is in a file, and the file is plain lines you can read:
-
-<Session guide="project-shop" run="cli-file" />
-
-The integration tests in `tests/script.rs` run the real program with `std::process::Command`. Cargo sets `CARGO_BIN_EXE_shop` to the path of the binary while it builds the test. One test exists only without the feature (the refusal) and one only with it (the file survives a second run), so each build of the workspace tests the behaviour it has. [Testing](/build/testing/) covers the test basics used here.
-
-<Files guide="project-shop" dir="rust" files={["crates/cli/tests/script.rs"]} />
-
-## The dependency graph
-
-`cargo tree` prints the graph Cargo built. Read it from a crate down to what it needs. First with every feature off, then with all on, then inverted for `shop-core` to see who needs it ([cargo tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)).
-
-<Session guide="project-shop" run="tree" />
-
-From these three listings:
-
-- `shop-core` has nothing under it, and three crates depend on it directly: `shop-api`, `shop-storage` and `shop-cli`.
-- `shop-api` does not depend on `shop-storage` except as a dev-dependency, which `cargo tree` prints in its own `[dev-dependencies]` group. `shop-cli` is the one crate that depends on all three libraries.
-- `serde_json` and the four crates under it appear only with the feature on, and only below `shop-storage`. A build that never asks for `file` does not have them in its graph.
-- A mark `(*)` means the subtree was already printed above.
-
-## One set of lints and one lock file
-
-All four crates take their lint levels from the root: `unsafe_code` is forbidden, `missing_docs` warns, and Clippy's `dbg_macro` warns. Clippy over every target and feature printed nothing, which includes no missing-docs warning:
-
-<Session guide="project-shop" run="lints" />
-
-To see the shared rule at work, here is an `unsafe` block in `crates/api/examples/danger.rs`, an example of `shop-api`, a crate that never mentions `unsafe_code` in its own manifest:
+The note on the last line says how the setting arrived: Cargo passed the workspace's lint level to `rustc` as a flag. Every member gets it, including crates that don't exist yet. Here's an `unsafe` block in an example of `shop-api`, a crate whose manifest never mentions `unsafe_code`:
 
 <Files guide="project-shop" dir="fixes" files={["danger.rs"]} />
 
 <Session guide="project-shop" run="lints-unsafe" />
 
-The note at the end says the compiler was given the level on its command line: Cargo passes the workspace's setting down as a flag.
+Make `Response` and its fields `pub`, and the workspace builds. Its members also share one `Cargo.lock` and one `target` directory: "All packages share a common Cargo.lock file which resides in the workspace root" ([Cargo Book: Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html)). So every crate builds against the same versions of everything, and a dependency two crates share is compiled once.
 
-Last, everything together. The workspace has 16 passing tests with the feature off and 17 with all features on, because the file contract test exists only in the second build. `cargo build --locked` exits with an error if Cargo would have to change `Cargo.lock` ([build options](https://doc.rust-lang.org/cargo/commands/cargo-build.html#manifest-options)), so it checks that the committed file still fits the manifests. `cargo fmt --check` passes with the settings in `rustfmt.toml`. The lock file has 15 packages, more than the nine in the largest graph above; [Project structure](/further/project-structure/#a-workspace-shares-what-should-be-shared) explains why a lock file can list packages that a build never compiles.
+## Change one line again
 
-<Session guide="project-shop" run="all" />
+Now the payoff for the build. The same one-line change to the `--db` message, this time in `shop-cli`:
 
-## Try it yourself
+<Session guide="project-shop" run="ws-rebuild" only={[0, 1, 2]} />
 
-The first session below ran tasks 1 and 2. The second ran the first step of task 3.
+Three crates fresh, one dirty. Cargo recompiled the one crate that changed and relinked the program. The money code, the storage code and the API weren't touched.
 
-1. Ask a crate for a feature it does not have: `cargo build -p shop-core --features file`. Cargo refuses and names the packages that do define `file`.
-2. `cargo test -p shop-cli --features file`. The program's tests still number three, but the refusal test is replaced by the one that writes a file and reads it in a second process.
-3. Add `fn remove(&self, sku: &Sku) -> Result<bool, Error>;` to the `Catalog` trait and run `cargo build --workspace --all-features`. The build stopped with E0046 twice, once for each implementation in `shop-storage`; nothing is reported for `shop-core`, because `cargo build` skips its test code. Implement `remove` in all three implementations: `MemoryCatalog`, `FileCatalog` and the `Fixed` catalog in the tests of `shop-core`, where `cargo test` reports the same error. Then add a `DELETE <sku>` request to `shop-api`. Its test `errors_become_statuses` expects `DELETE TEA` to answer 400, so change that line.
+That's the result people split crates for. Now push it. Fix a comma in a doc comment in `shop-core`'s `money.rs`, a change that alters nothing a compiler could care about:
+
+<Session guide="project-shop" run="ws-rebuild" only={[3, 4]} />
+
+All four crates rebuilt: `shop-core` because its file changed, and the other three for a reason Cargo states plainly, "the dependency `shop-core` was rebuilt". Cargo doesn't check whether the rebuilt crate's public API changed. If a crate was rebuilt, everything that depends on it is rebuilt, and so on up the graph. A comma in the bottom crate costs as much as the old one-crate build.
+
+So the graph you draw is the rebuild graph. `cargo tree -i shop-core` (`-i` for inverted) prints who pays for a change to `shop-core`:
+
+<Session guide="project-shop" run="ws-rebuild" only={[5]} />
+
+Everyone. That's the deal a workspace offers, and it's a good one if you take both halves:
+
+- **Keep the bottom crate small and boring.** Types and traits that rarely change. Every edit to `shop-core` rebuilds the whole workspace.
+- **Put what changes often at the top.** The program, its argument parsing, its messages. A change at the top rebuilds one crate.
+- **Split along change, not along size.** A big crate nobody edits costs nothing after its first build. A small crate everyone depends on and everyone edits is the expensive one.
+
+## The test that wanted the real catalog
+
+`order_total` lives in `shop-core`, and its unit tests use a throwaway `Fixed` catalog written inside the test module, because `shop-core` has no catalogs of its own. One day you'd rather test it against `MemoryCatalog`, the real one. It's right there in `shop-storage`. So `shop-core` depends on `shop-storage`:
+
+<Files guide="project-shop" dir="cycle" files={["crates/core/Cargo.toml"]} />
+
+<Session guide="project-shop" run="cycle" />
+
+`shop-storage` depends on `shop-core` to implement its trait, and now `shop-core` depends on `shop-storage`. Cargo would have to build each before the other, so it refuses before compiling anything and prints the cycle link by link. That's the rule from the split, enforced by the tool: a crate depends only on crates below it. An arrow pointing up closes a loop.
+
+There's an obvious workaround. You only want `MemoryCatalog` in tests, and Cargo lets a dev-dependency point back up the graph, because dev-dependencies "are not used when compiling a package for building, but are used for compiling tests, examples, and benchmarks" ([Cargo Book](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#development-dependencies)). So: a dev-dependency, and the new test in `catalog.rs` next to the others, in a module called `real` at the bottom of the file:
+
+<Files guide="project-shop" dir="cycle-dev" files={["crates/core/Cargo.toml", "crates/core/src/catalog.rs"]} />
+
+<Session guide="project-shop" run="cycle-dev" />
+
+Cargo accepted the graph this time. Then the compiler said something that reads like nonsense: `MemoryCatalog` doesn't implement `Catalog`, a trait it plainly implements, and has no `put` method. The note is the key: "there are multiple different versions of crate `shop_core` in the dependency graph".
+
+Here's what happened. To run unit tests, Cargo compiles `shop-core` a second time, with `cfg(test)` on, into a test binary. That test build is a crate of its own. `shop-storage` was compiled against the normal `shop-core` library. So the test binary contains two `shop_core`s, and two `Catalog` traits with the same name and the same methods. `MemoryCatalog` implements the library's one; the test's `order_total` wants the test build's one. To the compiler they're as different as two traits in two unrelated crates, and that's correct: a type's identity includes the crate it was compiled in.
+
+The fix is to move the test to where there's only one `shop_core`. An integration test, a file in `crates/core/tests/`, is compiled as a crate of its own and linked to the normal `shop-core` library, the same one `shop-storage` was built against:
+
+<Files guide="project-shop" dir="rust" files={["crates/core/tests/real_catalog.rs", "crates/core/Cargo.toml"]} />
+
+<Session guide="project-shop" run="cycle-fixed" />
+
+One `shop_core`, and the test passes. `cargo tree` shows the loop that's allowed: `shop-storage` under `[dev-dependencies]`, and `shop-core` under it marked `(*)`, the package already printed. The dev-dependency has a path and no version on purpose: "When a package is published, only dev-dependencies that specify a `version` will be included in the published crate." With a version, publishing `shop-core` would need `shop-storage` on crates.io first, and `shop-storage` needs `shop-core` first.
+
+If `shop-core` had needed `MemoryCatalog` in real code rather than in a test, no dev-dependency would help. You'd change the graph: move the code that needs both crates up into a crate above both (here, `shop-cli`), or move the piece both need down into `shop-core`. Splitting a crate breaks a cycle when the split puts each piece on the right floor.
+
+## Features: the kind that adds
+
+`FileCatalog` needs `serde_json`, and a shop that runs only in memory shouldn't have to compile it. So in `shop-storage` the file backend is a **feature**, off by default. The dependency is `optional = true`, `file = ["dep:serde_json"]` ties the two together, and `#[cfg(feature = "file")]` removes the module and its re-export when the feature is off ([Features](/further/project-structure/#features)). The program has its own `file` feature, `file = ["shop-storage/file"]` in `crates/cli/Cargo.toml` above, which passes the switch down.
+
+<Files guide="project-shop" dir="rust" files={["crates/storage/Cargo.toml", "crates/storage/src/lib.rs"]} />
+
+Both backends must behave the same, so `tests/contract.rs` holds one function, `contract(&dyn Catalog)`, run against each backend. The file test exists only when the feature is on:
+
+<Session guide="project-shop" run="storage" />
+
+With the feature off, `FileCatalog` isn't unused, it's absent, and the compiler says why when you ask for it:
+
+<Files guide="project-shop" dir="fixes" files={["gated.rs"]} />
+
+<Session guide="project-shop" run="gated" />
+
+The program does the same at run time. Without the feature, `--db` says which feature it needs and exits with status 2. With it, products survive between runs, in a file you can read:
+
+<Session guide="project-shop" run="cli" />
+
+<Session guide="project-shop" run="cli-file" />
+
+Cargo knows where features live, too. Ask a crate for one it doesn't have, and it names the ones that do. And the program's own tests change with the feature, one test swapped for another:
 
 <Session guide="project-shop" run="try" />
 
-<Session guide="project-shop" run="try-remove" />
+This is the good kind of feature: turning it on adds a type and a dependency, and changes nothing that existed before. Keep that in mind, because the next one won't be.
 
-## What to try next
+## The demo build ships to production
 
-These are suggestions; none is in the project above and none was run.
+Sales wants a demo: the shop with a few products already in it, so nobody types `PUT` in front of a customer. Easy. A new crate, `shop-demo`, and a new feature in `shop-storage`, `samples`, that makes `MemoryCatalog::new()` start with three products. The demo turns the feature on. The real program doesn't. What could leak?
 
-- Make `FileCatalog` write to a temporary file in the same directory and rename it over the old one, so a crash is far less likely to leave half a file ([File I/O](/learn/files-io/)).
-- Add a third backend. `contract` cannot be called from another crate as it stands, because it sits in `tests/contract.rs`, a test crate that nothing imports. Move it into a library first: a `pub fn` in a small `shop-testkit` crate that depends on `shop-core`, called from the tests of each backend.
-- Put a real network front on `shop-api`. The [axum guide](/build/axum/) builds one, and the handler there can call `Api::handle`.
-- Replace the hand-written `Error` with `thiserror` ([Errors in applications](/build/app-errors/)) and compare how much code goes.
-- The workspace says `rust-version = "1.85"`. Install that toolchain and build with it, as [Project structure](/further/project-structure/#lints-formatting-and-the-minimum-rust-version) shows.
+<Files guide="project-shop" dir="unify" files={["crates/storage/src/memory.rs", "crates/storage/Cargo.toml", "crates/demo/src/main.rs"]} />
+
+`shop-demo` becomes the fifth member in the root `Cargo.toml`, and its manifest asks for the feature:
+
+<Files guide="project-shop" dir="rust" files={["crates/demo/Cargo.toml"]} />
+
+Run the demo, then run the real program the way you always do:
+
+<Session guide="project-shop" run="unify" only={[0, 1]} />
+
+Exactly right. The demo has its products and the shop is empty, so `GET TEA` is a 404. Now build the workspace, as a release script would, and run the binary it made:
+
+<Session guide="project-shop" run="unify" only={[2, 3]} />
+
+The production binary has the demo's tea in it. Same source, same binary name, a different program, depending only on which command built it last.
+
+This is **feature unification**, and it's Cargo working as designed: "When a dependency is used by multiple packages, Cargo will use the union of all features enabled on that dependency when building it. This helps ensure that only a single copy of the dependency is used" ([Cargo Book: Features](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)). `cargo run -p shop-cli` builds only what `shop-cli` needs, and nobody in that graph asks for `samples`. `cargo build --workspace` builds every member, `shop-demo` among them, so `shop-storage` is compiled once with the union of everyone's features, and that one copy goes into every binary, `shop` included.
+
+It gets worse in CI. The tests for `shop-api` pass on your laptop, where you run them for the crate you're working on. CI runs the workspace:
+
+<Session guide="project-shop" run="unify" only={[4, 5]} />
+
+Two of `shop-api`'s four tests fail, and only in the workspace run. They use `MemoryCatalog::new()` through `shop-api`'s dev-dependency and expect it empty, and in a workspace build it isn't: `list_is_in_sku_order` finds a `POT` it never put there, and `errors_become_statuses` gets a 200 for a product that shouldn't exist. Nothing in `shop-api` changed. Nothing in its manifest mentions `samples`. You'd be debugging this from the outside, so here's the tool for it. `cargo tree -e features -i shop-storage` prints who turned on each feature of `shop-storage`:
+
+<Session guide="project-shop" run="unify" only={[6]} />
+
+Read the last two lines: `shop-storage feature "samples"`, enabled by `shop-demo`. That's the whole explanation, in one place.
+
+The Cargo Book states the rule this broke: "A consequence of this is that features should be additive. That is, enabling a feature should not disable functionality, and it should usually be safe to enable any combination of features." `samples` changed what an existing function returns. Any crate in the graph can turn a feature on for everyone, so a feature that changes behaviour changes it for crates that never asked.
+
+The fix keeps the feature and makes it add instead of change. `new()` always returns an empty catalog. The feature adds a new constructor, `with_samples()`, and the demo calls that:
+
+<Files guide="project-shop" dir="demo" files={["crates/storage/src/memory.rs"]} />
+
+<Files guide="project-shop" dir="rust" files={["crates/demo/src/main.rs"]} />
+
+<Session guide="project-shop" run="unify-fixed" />
+
+Built as a workspace, the shop is empty again, the demo still has its products, and every test passes. Unification still happens: `shop-storage` is still compiled once with `samples` on, so `with_samples()` is in the shop's copy too. But nothing in the shop calls it. That's what "additive" buys you: the union of everyone's features is safe because each one only adds.
+
+## Add one method, and find every place it breaks
+
+The API needs `DELETE`. The catalog has `get`, `put` and `list`, so `Catalog` needs `remove`. You add it to the trait in `shop-core`:
+
+<Files guide="project-shop" dir="remove" files={["crates/core/src/catalog.rs"]} />
+
+This is the moment a workspace earns its keep. Every implementation of `Catalog` lives in this repository, and the compiler is about to find them:
+
+<Session guide="project-shop" run="remove-1" />
+
+`MemoryCatalog`, with the missing method's signature in the help line, ready to paste. You implement it and build the workspace again:
+
+<Session guide="project-shop" run="remove-2" only={[0]} />
+
+Green. Ship it? Build the same workspace with every feature on, then run the tests:
+
+<Session guide="project-shop" run="remove-2" only={[1, 2]} />
+
+Same code, three commands, three answers. `cargo build --workspace` passed because `FileCatalog` wasn't compiled at all: the `file` feature is off by default, and code behind `#[cfg(feature = "file")]` is removed before type checking, so nothing checks it. `cargo build` doesn't compile test code either, so the `Fixed` catalog in `shop-core`'s tests was missing `remove` too, and only `cargo test` saw it.
+
+"The workspace builds" means "the workspace builds with the features and targets you asked for". So CI needs both halves: `cargo test --workspace` with the default features, and `cargo test --workspace --all-features`. With more than one optional feature the combinations multiply; [cargo-hack](https://github.com/taiki-e/cargo-hack)'s `--feature-powerset` builds each one (it wasn't run here).
+
+Implement `remove` in all three, `MemoryCatalog`, `FileCatalog` and `Fixed`, and add the request to the API:
+
+<Files guide="project-shop" dir="rust" files={["crates/storage/src/file.rs", "crates/api/src/lib.rs"]} />
+
+`FileCatalog`'s `put` and `remove` now share a `save`, and `remove` rewrites the file only when there was something to remove. The API's test `errors_become_statuses` used `DELETE TEA` as its example of an unknown request. It's a known one now, a 404 on an empty catalog, so `SELL TEA` is the unknown one. And the contract every backend must keep gained three checks: removing once is `true`, removing again is `false`, and the product is gone from `list`.
+
+<Session guide="project-shop" run="remove-done" />
+
+Everything builds with every feature and every target. The second `DELETE` is a 404 and the list is empty.
+
+## Outside the workspace, nobody tells you
+
+Inside the workspace, adding `remove` was safe because the compiler could see every implementation. Now suppose you'd published `shop-core` 0.1.0 to crates.io so other teams could write their own catalogs: one on PostgreSQL, a cache in front of another. Their implementations aren't in your workspace. Publish the new trait as 0.1.1, and their code breaks the next time they run `cargo update`. Nothing in your build can tell you.
+
+That's what version numbers are for, and Cargo's rules are specific. The Cargo Book's SemVer reference lists this exact change: "Major: adding a non-defaulted trait item. It is a breaking change to add a non-defaulted item to a trait. This will break any implementors of the trait" ([trait-new-item-no-default](https://doc.rust-lang.org/cargo/reference/semver.html#trait-new-item-no-default)). And before 1.0: "Initial development releases starting with “0.y.z” can treat changes in “y” as a major release, and “z” as a minor release" ([change categories](https://doc.rust-lang.org/cargo/reference/semver.html#change-categories)). So a breaking change to 0.1.0 is 0.2.0.
+
+Knowing the rule isn't the hard part. Noticing that a change falls under it is, and [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) does that by comparing the public API of two versions of a crate. Its README: "By default, `cargo-semver-checks` uses crates.io to look up the previous version of the crate". Nothing here is published, so `--baseline-root` points it at a directory beside the workspace holding 0.1.0's source: the five source files of `shop-core` as they were, and the manifest `cargo package` would have written:
+
+<Files guide="project-shop" dir="semver" files={["Cargo.toml"]} />
+
+The tool is pinned to 0.51.0, the newest release on 29 November 2026 (published 3 October 2026), installed from its release binary and checked against the SHA-256 recorded here. The workspace is still at version 0.1.0, with `remove` added:
+
+<Session guide="project-shop" run="semver-fail" />
+
+One check failed, `trait_method_added`, with the Cargo Book section it comes from and the line that caused it. The summary is the decision you were about to get wrong: "semver requires new major version". Exit status 100 fails a CI step.
+
+There are two honest answers. The first is to make the change not breaking. A trait method with a default body doesn't break implementors that don't have it:
+
+<Files guide="project-shop" dir="default" files={["crates/core/src/catalog.rs"]} />
+
+<Session guide="project-shop" run="semver-default" only={[1]} />
+
+"No semver update required." But look at what the default does: it fails, at run time. Somebody else's catalog that never implemented `remove` now answers `DELETE` with a 500 instead of failing to compile. You'd trade a compile error in their build for an error in their production. (The Cargo Book also files adding a defaulted item under "Possibly-breaking", because a method of the same name in another trait can make calls ambiguous.)
+
+The second answer is to say what you did. The shop keeps `remove` required and bumps the workspace to 0.2.0: the version, and the three `workspace.dependencies` entries with it.
+
+<Files guide="project-shop" dir="rust" files={["Cargo.toml"]} />
+
+<Session guide="project-shop" run="semver-pass" only={[1]} />
+
+"v0.1.0 -> v0.2.0 (major change)", and a major bump allows any change, so there's nothing left to check. Downstream, the number does the protecting. Cargo treats versions as compatible when "their left-most non-zero major/minor/patch component is the same", and its example is `0.2.3  :=  >=0.2.3, <0.3.0` ([default requirements](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#default-requirements)). So a team that wrote `shop-core = "0.1"` never gets 0.2.0 from `cargo update`. They move when they're ready to write `remove`.
+
+Inside a workspace, the compiler is your semver check. Outside it, only the version number travels with the code, so something has to check the number.
+
+## The whole shop
+
+Here's the finished workspace: five crates, each tested on its own.
+
+<Tree guide="project-shop" dir="rust" name="shop" title="Project layout" notes={{"Cargo.toml":"the workspace: members, shared package settings, dependencies and lints","rustfmt.toml":"formatter settings","crates/core/src/catalog.rs":"the Catalog trait, with remove","crates/core/tests/real_catalog.rs":"one shop_core, one Catalog","crates/storage/src/file.rs":"only built with the file feature","crates/storage/tests/contract.rs":"one set of checks, run on each backend","crates/api/src/lib.rs":"requests in, statuses out","crates/cli/src/main.rs":"the program, named shop","crates/cli/tests/script.rs":"runs the real program","crates/demo/src/main.rs":"the shop with sample products","Cargo.lock":"committed"}} />
+
+`shop-core` is the vocabulary. `Money` is whole cents with checked arithmetic. `Error` is a plain enum marked `#[non_exhaustive]`, so adding a variant later isn't a breaking change for code that matches on it ([Project structure](/further/project-structure/#what-the-library-shows-and-what-it-keeps)). `lib.rs` keeps the modules private and re-exports the names:
+
+<Files guide="project-shop" dir="rust" files={["crates/core/src/lib.rs", "crates/core/src/catalog.rs", "crates/core/src/product.rs", "crates/core/src/error.rs", "crates/core/src/money.rs"]} />
+
+<Session guide="project-shop" run="core" />
+
+The last block is a doc test: the example in the comment on `Sku` is compiled and run, which is how you know the documentation still works.
+
+`shop-storage`'s memory catalog and the contract both backends keep:
+
+<Files guide="project-shop" dir="rust" files={["crates/storage/src/memory.rs", "crates/storage/tests/contract.rs"]} />
+
+`shop-api`'s tests, then the program. Its integration tests in `tests/script.rs` run the real binary with `std::process::Command`; Cargo sets `CARGO_BIN_EXE_shop` to its path while it builds the test ([Testing](/build/testing/)). The exit status is 0 when every request succeeded, 1 when one got a status of 400 or more, and 2 when `--db` can't be used.
+
+<Session guide="project-shop" run="api" />
+
+<Files guide="project-shop" dir="rust" files={["crates/cli/src/main.rs", "crates/cli/tests/script.rs"]} />
+
+<Session guide="project-shop" run="run" />
+
+The graph, with features off, then all on, then inverted for `shop-core` ([cargo tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)):
+
+<Session guide="project-shop" run="tree" />
+
+Read it from a crate down to what it needs. `shop-core` has nothing under it but its test-only dev-dependency. `shop-api` reaches `shop-storage` only under `[dev-dependencies]`. `serde_json` and the four crates under it appear only with features on, and only below `shop-storage`: a build that never asks for `file` doesn't have them. `(*)` means the subtree was already printed above. And the inverted tree is the rebuild bill for a change to `shop-core`: every other crate in the workspace.
+
+One lint policy, and Clippy over every crate, target and feature prints nothing:
+
+<Session guide="project-shop" run="lints" />
+
+Last, everything together. 18 tests pass with the default features and 19 with all of them on, because the file contract test exists only in the second build. `cargo build --locked` exits with an error if Cargo would have to change `Cargo.lock` ([build options](https://doc.rust-lang.org/cargo/commands/cargo-build.html#manifest-options)), so it checks that the committed lock file still fits the manifests. The lock file lists 16 packages, more than any graph above; [Project structure](/further/project-structure/#a-workspace-shares-what-should-be-shared) explains why a lock file can list packages a build never compiles.
+
+<Session guide="project-shop" run="all" />
+
+## What you built
+
+A shop that started as one crate, where one lowercase SKU could turn every request into a 500 and every change recompiled everything. It's now five crates. The SKU rules can't be skipped from outside `shop-core`. A change at the top rebuilds one crate. A type that leaks out of its crate stops the build where it's written. A feature can only add. When the trait grows, the compiler finds every implementation. And a published version number is checked against what actually changed. You watched each of those fail first.
+
+The three things to remember:
+
+1. **A crate is a wall.** `pub(crate)` inside one crate is a convention; a private field across a crate boundary is a compile error. Put the rules that must hold, like what a valid SKU is, in a crate of their own, and make the only way in the one that checks.
+2. **The crate graph is the rebuild graph.** Cargo rebuilds a changed crate and everything above it, whether or not its API changed. Keep the bottom small and stable, put what changes often at the top, and point every arrow down. A dev-dependency may point up, but only an integration test sees one copy of the crate.
+3. **Features unify, so features must add.** Any crate in the graph can turn a feature on for everyone, and `cargo build --workspace` can build a different program from `cargo build -p`. Build and test with features off and with all of them on, and check the version number of anything other people depend on.
+
+What to read next on this site: [Project structure](/further/project-structure/) for workspaces, features, lints and the minimum Rust version one at a time; [Modules](/learn/modules/) for privacy and re-exports inside a crate; [Traits](/learn/traits/) and [Trait objects](/learn/trait-objects/) for the `Catalog` design; [Errors in applications](/build/app-errors/) for what a program on top does with `Error`; and the [axum guide](/build/axum/), whose handlers could call `Api::handle` to put the shop on the network.
+
+What this doesn't handle yet: **releasing a workspace.** The crates are versioned together and checked one at a time, but publishing them means publishing `shop-core` before the crates that need it, deciding whether `shop-storage` really has to go to 0.2.0 when only `shop-core` broke, and keeping a changelog for each. That's release tooling, and a story of its own.
 
 ## Read more
 
-- The Cargo Book: [Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html), [Features](https://doc.rust-lang.org/cargo/reference/features.html), [`cargo tree`](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)
-- In this course: [Project structure](/further/project-structure/), [Traits](/learn/traits/), [Trait objects](/learn/trait-objects/), [Modules](/learn/modules/), [Errors in applications](/build/app-errors/)
+- The Cargo Book: [Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html), [Features](https://doc.rust-lang.org/cargo/reference/features.html), [SemVer compatibility](https://doc.rust-lang.org/cargo/reference/semver.html), [Specifying dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html), [`cargo tree`](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)
+- [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) and [cargo-hack](https://github.com/taiki-e/cargo-hack)
 
-<p class="lr-fine">Versions on this page: Rust 1.99.1 and serde_json as pinned in <code>Cargo.lock</code>.</p>
+<Aside type="note" title="How this article was checked">
+Every session ran on 29 November 2026 in the site's runner image (Linux on arm64, Rust 1.99.1 and Cargo 1.99.1), each in a fresh copy of the project. The earlier states of the workspace (the first attempts at the split, version 0.1.0, the cycle, the `samples` feature before and after the fix, `remove` before it was implemented) are real files in the guide's stage folders, laid over the finished project as its `guide.yaml` lists, so each output is what that state printed. `serde_json` 1.0.154 and the crates under it are pinned in the committed `Cargo.lock` files. cargo-semver-checks 0.51.0 (published 3 October 2026, the newest on crates.io that day) was installed from its GitHub release binary and checked against the SHA-256 shown; cargo-hack was not run. Some output is filtered, and each command says how: test and cargo-semver-checks timings are replaced by X's; `cargo build -v` is cut to its `Fresh` and `Dirty` lines, without paths and timestamps, and sorted by crate, because Cargo prints them in an order that changes between runs; one failing test run is cut to its failures and run one test at a time, with the thread number removed. No timing is quoted anywhere. The quotations are from the Cargo Book, the rustc lint listing and the cargo-semver-checks README, read the same day. If you find something out of date, that's a bug in this page.
+</Aside>

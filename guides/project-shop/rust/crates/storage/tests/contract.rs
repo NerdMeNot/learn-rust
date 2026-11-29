@@ -22,6 +22,10 @@ fn contract(catalog: &dyn Catalog) {
         catalog.get(&"TEA".parse().unwrap()).unwrap(),
         Some(product("TEA", "Green tea, 200 g", 800))
     );
+
+    assert!(catalog.remove(&"TEA".parse().unwrap()).unwrap(), "TEA was there");
+    assert!(!catalog.remove(&"TEA".parse().unwrap()).unwrap(), "TEA is gone");
+    assert_eq!(catalog.list().unwrap(), [product("MUG", "Enamel mug", 1200)]);
 }
 
 #[test]
@@ -38,6 +42,6 @@ fn file_catalog_keeps_the_contract() {
     let _ = std::fs::remove_file(&path);
     contract(&FileCatalog::new(&path));
     // A second catalog on the same file sees what the first one wrote.
-    assert_eq!(FileCatalog::new(&path).list().unwrap().len(), 2);
+    assert_eq!(FileCatalog::new(&path).list().unwrap().len(), 1);
     std::fs::remove_file(&path).unwrap();
 }
