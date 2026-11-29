@@ -12,15 +12,15 @@ Your notes API has been up for a week. Every test passes. Then a nightly backup 
 
 Nothing crashed, and nothing in the log looks wrong. The orchestrator just saw a health check that took more than three seconds, and it has opinions about that.
 
-This article builds that API in Rust, one version at a time, and breaks each version on purpose. You'll hit the compile error every async Rust programmer meets once, `future cannot be sent between threads safely`, and find out what it's protecting you from. You'll block the runtime with one innocent synchronous call and count the requests it takes down with it. You'll add a timeout, watch it do nothing, and learn why. You'll find out that a timeout which *does* fire can tell a client its note failed while the note is quietly saved. You'll stop accepting empty notes and million-character ones. And you'll deploy with a SIGTERM arriving mid-request, first losing that request and then not. At the end you have an API you'd actually deploy: three layers, SQLite through [sqlx](/build/sqlx/), timeouts that tell the truth, a graceful shutdown, and fourteen tests that run without opening a port.
+This article builds that API in Rust and breaks each version on purpose, starting with the compile error every async Rust programmer meets once: `future cannot be sent between threads safely`. You'll find out why that timeout never fired. Then you'll find something worse: a timeout that *does* fire can tell a client its note failed while the note is quietly saved.
 
-Every output on this page is a real run, in the site's runner image (Rust 1.99.1, Linux ARM64, four CPUs). The servers listen on localhost, and the clients are curl and a few lines of bash.
+At the end you have an API you'd actually deploy: SQLite through [sqlx](/build/sqlx/), timeouts that tell the truth, a shutdown that doesn't drop the request in flight, and fourteen tests that run without opening a port. Everything ran in the site's runner image (Rust 1.99.1, Linux ARM64, four CPUs), with servers on localhost and curl and bash as the clients.
 
-## Four routes, a Vec and a Mutex
+## Version 1 works, and takes a million x's
 
-Start with the version everyone writes first. Notes live in a `Vec`. Handlers run on many threads at once, so the `Vec` sits behind a `Mutex`, and the `Mutex` behind an `Arc` so every handler can hold a handle to it. axum's `State` extractor gives each handler a clone of that `Arc`. ([Shared state](/learn/shared-state/) covers `Arc<Mutex<T>>` itself; the [axum guide](/build/axum/) covers routes and extractors.)
+Start with the version everyone writes first. Notes live in a `Vec`. Handlers run on many threads at once, so the `Vec` sits behind a `Mutex`, and the `Mutex` behind an `Arc` that axum's `State` extractor hands to every handler. ([Shared state](/learn/shared-state/) covers `Arc<Mutex<T>>`; the [axum guide](/build/axum/) covers routes and extractors.)
 
-The first half of this article is one small project, `first/`, whose `main.rs` changes with each version. Its `Cargo.toml` already lists everything the first half will need, rusqlite and tower-http included:
+The first half of the article is one small project, `first/`, whose `main.rs` changes with each version. Its `Cargo.toml` already lists everything that half needs, rusqlite and tower-http included:
 
 <Files guide="project-notes-api" dir="first" files={["Cargo.toml", "src/main.rs"]} />
 
@@ -30,7 +30,9 @@ Run it and post a few notes:
 
 It works. `learn axum` went in as note 1 and came back out. Now read the rest of that session again, because it's the first bug.
 
-Note 2 is the empty string. Note 3 is three spaces. Note 4 is a million `x`s, and the server took it with a `201` and kept it in memory, where it stays until the process dies. Only the three-million-character note was refused, and not by anything you wrote: axum's body extractors have a built-in limit. The [`DefaultBodyLimit` docs](https://docs.rs/axum/0.8.9/axum/extract/struct.DefaultBodyLimit.html) say that "For security reasons, [`Bytes`] will, by default, not accept bodies larger than 2MB. This also applies to extractors that uses [`Bytes`] internally such as `String`, [`Json`], and [`Form`]."
+Note 2 is the empty string. Note 3 is three spaces. Note 4 is a million `x`s, and the server took it with a `201` and kept it in memory, where it stays until the process dies.
+
+Only the three-million-character note was refused, and not by anything you wrote: axum's body extractors have a built-in limit. The [`DefaultBodyLimit` docs](https://docs.rs/axum/0.8.9/axum/extract/struct.DefaultBodyLimit.html) say that "For security reasons, [`Bytes`] will, by default, not accept bodies larger than 2MB. This also applies to extractors that uses [`Bytes`] internally such as `String`, [`Json`], and [`Form`]."
 
 The typo, `txt` instead of `text`, was refused with a `422` and a sentence from serde. That's axum's `Json` extractor failing before your handler ran. Useful, but notice the shape: a plain sentence, not JSON. Hold on to both of those. The second half of the article fixes them.
 
@@ -44,7 +46,9 @@ That's a reasonable thing to want, and in Go or Java it would compile. Rust refu
 
 <Session guide="project-notes-api" run="v2" />
 
-That error is about axum's traits, not about your bug. `create` was supposed to implement axum's `Handler` trait, it doesn't, and the message doesn't say why. axum's own docs agree: "This error doesn't tell you _why_ your function doesn't implement [`Handler`]" ([Debugging handler type errors](https://docs.rs/axum/0.8.9/axum/handler/index.html#debugging-handler-type-errors)). The note in the message is the way out. Put `#[axum::debug_handler]` on `create` (it needs axum's `macros` feature, which `Cargo.toml` turned on) and build again:
+That error is about axum's traits, not about your bug. `create` was supposed to implement axum's `Handler` trait, it doesn't, and the message doesn't say why. axum's own docs agree: "This error doesn't tell you _why_ your function doesn't implement [`Handler`]" ([Debugging handler type errors](https://docs.rs/axum/0.8.9/axum/handler/index.html#debugging-handler-type-errors)).
+
+The note in the message is the way out. Put `#[axum::debug_handler]` on `create` (it needs axum's `macros` feature, which `Cargo.toml` turned on) and build again:
 
 <Session guide="project-notes-api" run="v2-debug" />
 
@@ -54,11 +58,13 @@ The second error is the real one, and it's precise. `create` returns a future (e
 
 Tokio's default runtime runs your handlers on a small pool of worker threads, one per CPU core. An `async fn` doesn't run start to finish in one go. It runs until it reaches an `.await` that isn't ready, hands its thread back, and is resumed later. It may be resumed **on a different thread**. The [Tokio tutorial](https://tokio.rs/tokio/tutorial/shared-state) puts it in one line: "the Tokio runtime can move a task between threads at every `.await`."
 
-So everything your future holds across an `.await` may cross from one thread to another, and has to be `Send`. The tutorial names the culprit: "the `std::sync::MutexGuard` type is **not** `Send`." It isn't, because an operating-system mutex expects to be unlocked by the thread that locked it. POSIX, for one, sends an attempt "to unlock a mutex that it has not locked" to the "Unlock When Not Owner" column of its table, which for an ordinary mutex is undefined behaviour ([pthread_mutex_unlock](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_mutex_unlock.html)). A guard that moved to another thread at an `.await` would be dropped there, and the unlock would happen on the wrong thread.
+So everything your future holds across an `.await` may cross from one thread to another, and has to be `Send`. The tutorial names the culprit: "the `std::sync::MutexGuard` type is **not** `Send`."
+
+It isn't, because an operating-system mutex expects to be unlocked by the thread that locked it. POSIX, for one, sends an attempt "to unlock a mutex that it has not locked" to the "Unlock When Not Owner" column of its table, which for an ordinary mutex is undefined behaviour ([pthread_mutex_unlock](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_mutex_unlock.html)). A guard that moved to another thread at an `.await` would be dropped there, and the unlock would happen on the wrong thread.
 
 axum's docs list exactly this as the trap to watch for: "The most common way to accidentally make a future `!Send` is to hold a `!Send` type across an await."
 
-In Go, the same code compiles, and it's even correct, because a `sync.Mutex` isn't tied to a thread. What it is, is *slow*: every write to the file holds every other request up for as long as the disk takes. Rust stopped you at the first problem. The second is still there, and it's the subject of the rest of this article.
+In Go, the same code compiles, and it's even correct, because a `sync.Mutex` isn't tied to a thread. But it's *slow*: every write to the file holds every other request up for as long as the disk takes. Rust stopped you at the first problem. The second is still there, and it's the subject of the rest of this article.
 
 ### Two ways out, and why neither is the answer
 
@@ -67,9 +73,11 @@ There are two quick fixes.
 - **Drop the guard before the `.await`.** Clone the list, let the guard go, write the clone. It compiles. Now two requests can write the file at the same time, and the slower write wins, even when it carries the older list.
 - **Use `tokio::sync::Mutex`.** Its guard can be held across an `.await`: "The primary feature of the Tokio mutex is that it can be held across an `.await` without any issues," says the same tutorial page. It compiles and it's correct. It also turns every write into a queue, one note at a time, each waiting for the whole file.
 
-The Tokio docs are blunt about which mutex to reach for: "Contrary to popular belief, it is ok and often preferred to use the ordinary [`Mutex`] from the standard library in asynchronous code" ([`tokio::sync::Mutex`](https://docs.rs/tokio/1.54.1/tokio/sync/struct.Mutex.html)). Use the async one when you really must hold a lock across an `.await`. Here you don't. The real problem is that you're writing a database by hand, one JSON file at a time. Use a database.
+The Tokio docs are blunt about which mutex to reach for: "Contrary to popular belief, it is ok and often preferred to use the ordinary [`Mutex`] from the standard library in asynchronous code" ([`tokio::sync::Mutex`](https://docs.rs/tokio/1.54.1/tokio/sync/struct.Mutex.html)). Use the async one when you really must hold a lock across an `.await`. Here you don't.
 
-## SQLite, the synchronous way
+The real problem is that you're writing a database by hand, one JSON file at a time. Use a database.
+
+## Swap in SQLite, and it compiles
 
 [rusqlite](https://docs.rs/rusqlite/0.43.0/rusqlite/) is the plain, synchronous SQLite binding: you call `execute`, it runs your SQL, it returns. No ORM, no `.await`, and SQL you can read. A `rusqlite::Connection` can move to another thread but can't be used from two at once. It's `Send` and not `Sync`; its 0.43.0 source mentions "the fact that [`Connection`] does not implement `Sync`". So it goes behind a `Mutex`, just like the `Vec` did:
 
@@ -81,7 +89,7 @@ There's no `.await` between `lock()` and the end of each handler, so the guard n
 
 That looks like a finished API. Before you deploy it, try one more client.
 
-## A client that stops halfway
+## A client that stops halfway, and a server that waits forever
 
 Not every client is curl on a fast connection. A phone goes into a tunnel. A buggy client sends a `content-length` it never delivers. Someone opens a thousand connections and sends a byte a minute, on purpose. From the server they all look the same: a request whose body hasn't finished arriving.
 
@@ -91,7 +99,9 @@ Not every client is curl on a fast connection. A phone goes into a tunnel. A bug
 
 <Session guide="project-notes-api" run="v3" only={[3]} />
 
-Exit status 124 is `timeout` giving up. In ten seconds the server didn't answer, didn't close the connection and didn't log anything. It was waiting for 22 more bytes, and it would go on waiting for as long as the client kept the connection open, because nothing in this stack has a deadline. axum 0.8.9's `serve` sets up each hyper connection without a timer, and hyper's own 30-second header timeout "Requires a [`Timer`] set by [`Builder::timer`] to take effect" ([hyper 1.13.0](https://docs.rs/hyper/1.13.0/hyper/server/conn/http1/struct.Builder.html#method.header_read_timeout)). Here the headers arrived anyway. It's the body that never ends.
+Exit status 124 is `timeout` giving up. In ten seconds the server didn't answer, didn't close the connection and didn't log anything. It was waiting for 22 more bytes, and it would go on waiting for as long as the client kept the connection open, because nothing in this stack has a deadline.
+
+(Why not? axum 0.8.9's `serve` sets up each hyper connection without a timer, and hyper's own 30-second header timeout "Requires a [`Timer`] set by [`Builder::timer`] to take effect" ([hyper 1.13.0](https://docs.rs/hyper/1.13.0/hyper/server/conn/http1/struct.Builder.html#method.header_read_timeout)). Here the headers arrived anyway. It's the body that never ends.)
 
 Each of those connections is a task and a socket held open for as long as the client likes. That's the request that never times out, and the fix is a timeout.
 
@@ -107,7 +117,7 @@ The slow client gets its answer now:
 
 `408 Request Timeout` after a second, and the connection is freed. Good.
 
-Now the backup from the opening. `lock.sh` takes SQLite's write lock for four seconds from outside the server, the way a backup, a migration or a colleague with the `sqlite3` shell open would. While it's held, it sends eight POSTs and then ten health checks, and each prints its status and how long it took. `tally.sh` counts those lines: how many of each status, and how many were answered within two seconds.
+Now the backup from the opening. `lock.sh` takes SQLite's write lock for four seconds from outside the server, the way a backup, a migration or a colleague with the `sqlite3` shell open would. While it's held, it sends eight POSTs and then ten health checks, each printing its status and how long it took. `tally.sh` counts those lines: how many of each status, and how many were answered within two seconds.
 
 <Files guide="project-notes-api" dir="scripts" files={["lock.sh", "tally.sh"]} lang="sh" />
 
@@ -119,11 +129,13 @@ The timeout didn't fire, and `/health` was down. Both have the same cause.
 
 ### Nothing else runs until you reach an .await
 
-Here's how the requests ran into the wall.
+Follow the requests in order.
 
 The first POST locked the `Mutex` and called rusqlite, and SQLite found the database locked. rusqlite opens every connection with a five-second busy timeout (`sqlite3_busy_timeout(db, 5000)`, in its 0.43.0 source), so SQLite didn't fail. It slept and retried, inside the call, on the worker thread. That thread was now busy doing nothing for up to five seconds.
 
-The second POST ran on another worker thread and called `db.lock()`. That's a `std::sync::Mutex`, so the thread *blocked* behind the first request. Same for the third and the fourth. The Tokio docs say the runtime "will by default spawn one for each CPU core", and the runner has four, so after four POSTs every worker thread was stuck. The same page says why that's the end of the line:
+The second POST ran on another worker thread and called `db.lock()`. That's a `std::sync::Mutex`, so the thread *blocked* behind the first request. Same for the third and the fourth.
+
+The Tokio docs say the runtime "will by default spawn one for each CPU core", and the runner has four. After four POSTs, every worker thread was stuck. The same page says why that's the end of the line:
 
 > Tokio is able to concurrently run many tasks on a few threads by repeatedly swapping the currently running task on each thread. However, this kind of swapping can only happen at `.await` points, so code that spends a long time without reaching an `.await` will prevent other tasks from running.
 >
@@ -131,7 +143,11 @@ The second POST ran on another worker thread and called `db.lock()`. That's a `s
 
 A health check is a task like any other. With every worker thread stuck in a synchronous call, no thread was free to run it. It sat in a queue until the lock was gone.
 
-And the timeout? It's a future too. `TimeoutLayer` races the handler's future against a timer, and the race is only looked at when the task is polled. tower-http 0.7.1 checks the timer first, then polls the handler. When the request arrived, the timer hadn't expired, so it polled the handler, and the handler didn't return for more than three seconds. When it did return, it returned a finished `201`. The timer never got another look. A timeout can't interrupt code that never yields, because in async Rust *nothing* can interrupt code that never yields. That's the cooperative part of cooperative scheduling.
+And the timeout? It's a future too. `TimeoutLayer` races the handler's future against a timer, and the race is only looked at when the task is polled.
+
+tower-http 0.7.1 checks the timer first, then polls the handler. When the request arrived, the timer hadn't expired, so it polled the handler, and the handler didn't return for more than three seconds. When it did return, it returned a finished `201`. The timer never got another look.
+
+A timeout can't interrupt code that never yields, because in async Rust *nothing* can interrupt code that never yields. That's the cooperative part of cooperative scheduling.
 
 <Remember>An async runtime only switches tasks at an `.await`. A synchronous call that waits (a lock, a sleep, a blocking driver) holds its worker thread hostage, and timeouts, health checks and every other task that needs that thread wait with it.</Remember>
 
@@ -139,7 +155,9 @@ And the timeout? It's a future too. `TimeoutLayer` races the handler's future ag
 
 There are two honest fixes. Keep rusqlite and send every database call through [`tokio::task::spawn_blocking`](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html), which runs it on a separate pool of threads meant for blocking; in Tokio's words, "To spawn a blocking task, you should use the `spawn_blocking` function." Or use a driver that does that for you.
 
-sqlx's SQLite driver is the second kind. SQLite has no async API, so sqlx gives each connection a thread of its own. Its 0.9.1 source says so in one line: "Each SQLite connection has a dedicated thread." Your handler sends the query to that thread and `.await`s the answer. While SQLite sleeps on its busy timeout, your worker thread is free. The rest of this article moves to sqlx, and gives the project the structure the first version never had.
+sqlx's SQLite driver is the second kind. SQLite has no async API, so sqlx gives each connection a thread of its own. Its 0.9.1 source says so in one line: "Each SQLite connection has a dedicated thread." Your handler sends the query to that thread and `.await`s the answer. While SQLite sleeps on its busy timeout, your worker thread is free.
+
+The rest of this article moves to sqlx, and gives the project the structure the first version never had.
 
 ## Three layers, so every fix has a place to go
 
@@ -147,19 +165,25 @@ The final project is in `rust/`. It has the same routes plus `GET` and `DELETE` 
 
 <Tree guide="project-notes-api" dir="rust" name="notes-api" notes={{"src/lib.rs":"declares the layers","src/domain.rs":"what a note is, and which text is allowed","src/storage/mod.rs":"the NoteStore trait","src/storage/memory.rs":"a Vec behind a Mutex","src/storage/sqlite.rs":"the sqlx version","src/http.rs":"routes, limits, timeouts, errors to status codes","src/config.rs":"settings from the environment","src/main.rs":"the only file that picks the real parts","tests/api.rs":"integration tests","migrations/0001_create_notes.sql":"the table","Dockerfile":"shown below, not run","Cargo.lock":"committed"}} />
 
-The direct dependencies are in `Cargo.toml`, and the exact versions in the committed `Cargo.lock`: axum 0.8.9, sqlx 0.9.1 (published 18 November 2026), tokio 1.54.1 and tower-http 0.7.1, the newest releases on 29 November 2026. The Cargo FAQ says a lock file exists "to describe the state of the world at the time of a successful build", so that "the exact same dependencies and versions are used" later ([FAQ](https://doc.rust-lang.org/cargo/faq.html)). The Dockerfile at the end builds with `--locked`, so it needs the file.
+The direct dependencies are in `Cargo.toml`. The committed `Cargo.lock` pins the exact versions: axum 0.8.9, sqlx 0.9.1, tokio 1.54.1 and tower-http 0.7.1, the newest releases on 29 November 2026. The Dockerfile at the end builds with `--locked`, so it needs that file: a lock file exists "to describe the state of the world at the time of a successful build", so that "the exact same dependencies and versions are used" later ([Cargo FAQ](https://doc.rust-lang.org/cargo/faq.html)).
 
 <Files guide="project-notes-api" dir="rust" files={["Cargo.toml"]} />
 
 ### The domain: a note that can't be wrong
 
-Remember the empty note and the million `x`s. The fix lives in the domain layer, which is plain Rust: no web, no database. `NoteText` keeps its string private, so the only way to make one is `parse`, which trims it and refuses text that's empty or longer than 280 characters. Characters, not bytes, so a note full of accents gets the same 280 as one without. Once a function takes a `&NoteText`, it never checks again. That's "parse, don't validate" from [Idioms and design patterns](/learn/idioms/): a value that can't be built wrong. (`Note` derives `Serialize` so the HTTP layer can send it. That's a shortcut; a larger service would keep a separate response type.)
+Remember the empty note and the million `x`s. The fix lives in the domain layer, which is plain Rust: no web, no database.
+
+`NoteText` keeps its string private, so the only way to make one is `parse`, which trims it and refuses text that's empty or longer than 280 characters. Characters, not bytes, so a note full of accents gets the same 280 as one without. Once a function takes a `&NoteText`, it never checks again. That's "parse, don't validate" from [Idioms and design patterns](/learn/idioms/): a value that can't be built wrong.
+
+(`Note` derives `Serialize` so the HTTP layer can send it. That's a shortcut; a larger service would keep a separate response type.)
 
 <Files guide="project-notes-api" dir="rust" files={["src/domain.rs"]} />
 
 ### Storage behind a trait
 
-The HTTP layer needs four things from a store and doesn't care how they're done. That's a trait ([Traits](/learn/traits/)). `NoteStore` has two implementations: `SqliteStore`, the real one, and `MemoryStore`, a `Vec` behind a `std::sync::Mutex`. Look at `MemoryStore`'s methods: each is an `async fn` that locks, works and lets the guard go without a single `.await` in between. That's the Tokio docs' advice in practice, and it compiles for exactly the reason version 2 didn't.
+The HTTP layer needs four things from a store and doesn't care how they're done. That's a trait ([Traits](/learn/traits/)). `NoteStore` has two implementations: `SqliteStore`, the real one, and `MemoryStore`, a `Vec` behind a `std::sync::Mutex`.
+
+Look at `MemoryStore`'s methods: each is an `async fn` that locks, works and lets the guard go without a single `.await` in between. That's the Tokio docs' advice in practice, and it compiles for exactly the reason version 2 didn't.
 
 <Files guide="project-notes-api" dir="rust" files={["src/storage/mod.rs","src/storage/memory.rs","src/storage/sqlite.rs","migrations/0001_create_notes.sql"]} />
 
@@ -167,7 +191,9 @@ The trait returns `StoreError`, an opaque wrapper, so no `sqlx::Error` leaks int
 
 Two things in `sqlite.rs` matter in a moment. The pool has five connections. And `BUSY_TIMEOUT` is 250 milliseconds, with a comment saying "a write the client was told timed out must not quietly happen afterwards". You'll see why.
 
-The trait's methods are written `-> impl Future<...> + Send` instead of `async fn`. That `+ Send` is the same promise version 2 broke. The Rust blog's [announcement of async fn in traits](https://blog.rust-lang.org/2023/12/21/async-fn-rpit-in-traits/) explains why the trait has to say it: the trait's author decides whether its futures must be `Send`, because users of the trait can't add that later. axum needs `Send`, so the trait demands it, and the implementations can still write `async fn`.
+The trait's methods are written `-> impl Future<...> + Send` instead of `async fn`. That `+ Send` is the same promise version 2 broke.
+
+The Rust blog's [announcement of async fn in traits](https://blog.rust-lang.org/2023/12/21/async-fn-rpit-in-traits/) explains why the trait has to say it: the trait's author decides whether its futures must be `Send`, because users of the trait can't add that later. axum needs `Send`, so the trait demands it, and the implementations can still write `async fn`.
 
 If you've read [trait objects](/learn/trait-objects/), you'll ask why the router is generic (`router<S: NoteStore>`) instead of holding an `Arc<dyn NoteStore>`. Here's the compiler's answer:
 
@@ -183,7 +209,7 @@ The router carries two layers. `DefaultBodyLimit::max(16 * 1024)` refuses a body
 
 <Files guide="project-notes-api" dir="rust" files={["src/http.rs"]} />
 
-## The backup, again
+## The backup again: five notes saved after a 408
 
 Same four-second lock, same eight POSTs and ten health checks, against the sqlx version. To show one thing at a time, this first run swaps in a `sqlite.rs` that keeps sqlx's default busy timeout, five seconds, instead of 250 milliseconds:
 
@@ -193,7 +219,11 @@ The health checks are back: all **10** answered within two seconds, with the dat
 
 Now the next line. A second after the lock was released, the table held **5** notes. Eight clients were told their request timed out, and five of those notes were saved anyway.
 
-Here's what happened. Each POST took a connection from the pool and sent its `INSERT` to that connection's thread. The pool has five connections, so five `INSERT`s went out and three requests were left waiting for a connection. At one second, the timeout dropped all eight handler futures. For the three still waiting, that meant nothing was ever sent. For the five that had sent an `INSERT`, dropping the future only stopped *waiting* for the answer. The `INSERT` was already on another thread, sleeping on SQLite's busy timeout, and when the lock was released, it ran. sqlx logged each one as a slow statement: five.
+Here's what happened. Each POST took a connection from the pool and sent its `INSERT` to that connection's thread. The pool has five connections, so five `INSERT`s went out and three requests were left waiting for a connection.
+
+At one second, the timeout dropped all eight handler futures. For the three still waiting, that meant nothing was ever sent. For the five that had sent an `INSERT`, dropping the future only stopped *waiting* for the answer.
+
+The `INSERT` was already on another thread, sleeping on SQLite's busy timeout, and when the lock was released, it ran. sqlx logged each one as a slow statement: five.
 
 A timeout is a promise to the client, not to the database. The client stops waiting; the work you started keeps going. And a client that retries after its `408`, which is what a well-behaved client does, has now saved the note twice.
 
@@ -203,11 +233,13 @@ That's what `BUSY_TIMEOUT` is for. At 250 milliseconds, SQLite gives up well ins
 
 <Session guide="project-notes-api" run="lock" />
 
-The slow client still gets its `408`. All **8** POSTs now fail fast with `500`, all **10** health checks answer, and after the lock is released the table holds **0** notes: every client that was told no really got no. The log says why, eight times, with the cause the client never sees: `database is locked`. (By the numbers, the five POSTs that hold a connection should fail at 250 ms, and the three waiting for one should then get a connection, try, and fail at about 500 ms, still half a second inside the timeout. The run itself only shows that all eight came back within two seconds.)
+The slow client still gets its `408`. All **8** POSTs now fail fast with `500`, all **10** health checks answer, and after the lock is released the table holds **0** notes: every client that was told no really got no.
+
+The log says why, eight times, with the cause the client never sees: `database is locked`. (By the numbers, the five POSTs that hold a connection should fail at 250 ms, and the three waiting for one should then get a connection, try, and fail at about 500 ms, still half a second inside the timeout. The run itself only shows that all eight came back within two seconds.)
 
 A `500` is honest, but it isn't helpful. `503 Service Unavailable` with a `Retry-After` header would tell the client to try again later, and you'd get there by letting `StoreError` say "busy". This project doesn't. It's on the list at the end.
 
-## Settings, logging and shutdown
+## Before deploy day: settings, logs and a stop signal
 
 `Config::from_lookup` takes a closure that looks up a name, so a test can pass a `HashMap` instead of changing the real environment. That matters in Rust 2024: [`std::env::set_var`](https://doc.rust-lang.org/std/env/fn.set_var.html) is an `unsafe fn`, and its docs say that in multi-threaded programs on operating systems other than Windows, the only safe option is not to use it at all. `main` is the one place where everything real is chosen: it reads the environment, opens SQLite and starts the server.
 
@@ -253,7 +285,7 @@ Now the everyday case. Build, run, post a note, send SIGTERM. A second run reads
 
 <Session guide="project-notes-api" run="shutdown" />
 
-## Tests that need no port
+## Fourteen tests, and no port
 
 Everything above ran against a real server. The tests don't need one. `tests/api.rs` builds the router and sends it requests with `tower::ServiceExt::oneshot`, which the [tower docs](https://docs.rs/tower/0.5.3/tower/trait.ServiceExt.html) describe as consuming the service and calling it "once it is ready". `Router` is `Clone`, so the helper `call` clones it for each request. No socket is opened, so the tests can't clash with a server already running on port 3000.
 
@@ -270,25 +302,31 @@ Four ideas in that file are worth copying:
 
 Fourteen tests: six unit tests in `#[cfg(test)]` modules inside `src/`, and eight integration tests. The two blocks that say `running 0 tests` are `src/main.rs` and the doc-tests, which have none.
 
-A test you've never seen fail might be testing nothing. The shared contract is meant to catch a store that disagrees with the other one, so I broke one on purpose: I removed `AUTOINCREMENT` from the migration. SQLite's [autoincrement page](https://www.sqlite.org/autoinc.html) says the keyword stops ids of deleted rows being reused, and that it "imposes extra CPU, memory, disk space, and disk I/O overhead and should be avoided if not strictly needed". This project needs it: `MemoryStore` never reuses an id, so the SQLite store mustn't either.
+A test you've never seen fail might be testing nothing. The shared contract is meant to catch a store that disagrees with the other one, so I broke one on purpose: I removed `AUTOINCREMENT` from the migration.
+
+SQLite's [autoincrement page](https://www.sqlite.org/autoinc.html) says the keyword stops ids of deleted rows being reused, and that it "imposes extra CPU, memory, disk space, and disk I/O overhead and should be avoided if not strictly needed". This project needs it: `MemoryStore` never reuses an id, so the SQLite store mustn't either.
 
 <Session guide="project-notes-api" run="contract" />
 
-## Run it end to end
+## The junk from version 1, refused
 
 The final API on a real port: create, list, fetch, delete, fetch again. Then the junk from version 1. The blank note and a 281-character note get a `422` with a reason, in the same JSON shape as every other error. The million `x`s that version 1 kept in memory now get a `413` from the body limit, before a byte of them reaches your code.
 
 <Session guide="project-notes-api" run="serve" />
 
-One gap remains. Failures that happen before a handler runs are axum's, not yours. The `413` above is plain text, not `{"error": ...}`, and so are a body that isn't valid JSON (`400`), a POST without a JSON `content-type` (`415`) and the misspelled field from version 1 (`422`). If your clients need one shape for every error, wrap the extractors in your own and convert their rejections, as axum's docs on [customizing extractor responses](https://docs.rs/axum/0.8.9/axum/extract/index.html#customizing-extractor-responses) show.
+One gap remains. Failures that happen before a handler runs are axum's, not yours.
+
+The `413` above is plain text, not `{"error": ...}`, and so are a body that isn't valid JSON (`400`), a POST without a JSON `content-type` (`415`) and the misspelled field from version 1 (`422`). If your clients need one shape for every error, wrap the extractors in your own and convert their rejections, as axum's docs on [customizing extractor responses](https://docs.rs/axum/0.8.9/axum/extract/index.html#customizing-extractor-responses) show.
 
 ## A Dockerfile (not run)
 
-The image that built this page has no Docker, so this Dockerfile was **not built or run**. I checked two things it depends on: the tag `rust:1.99.1-slim-trixie` is listed on the [Docker Hub page](https://hub.docker.com/_/rust), and the [Dockerfile of that image](https://github.com/rust-lang/docker-rust/blob/master/stable/trixie/slim/Dockerfile) installs `gcc`, which the bundled SQLite needs. Everything else (the `--locked` build, the `/data` volume, the final image starting and answering) is untested. The build stage copies `Cargo.toml`, `Cargo.lock`, `migrations/` and `src/` by name, so a local `target/` or `notes.db` isn't copied into the image. `docker stop` sends the SIGTERM that `shutdown_signal` waits for.
+The image that built this page has no Docker, so this Dockerfile was **not built or run**. I checked two things it depends on: the tag `rust:1.99.1-slim-trixie` is listed on the [Docker Hub page](https://hub.docker.com/_/rust), and the [Dockerfile of that image](https://github.com/rust-lang/docker-rust/blob/master/stable/trixie/slim/Dockerfile) installs `gcc`, which the bundled SQLite needs. Everything else (the `--locked` build, the `/data` volume, the final image starting and answering) is untested.
+
+The build stage copies `Cargo.toml`, `Cargo.lock`, `migrations/` and `src/` by name, so a local `target/` or `notes.db` isn't copied into the image. `docker stop` sends the SIGTERM that `shutdown_signal` waits for.
 
 <Files guide="project-notes-api" dir="rust" files={["Dockerfile"]} title="Dockerfile" />
 
-## Checks
+## Clippy and rustfmt have nothing to say
 
 `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` print nothing when they find nothing, as here. `cargo tree --depth 1` lists the direct dependencies with the versions `Cargo.lock` pins, and the last command counts the packages in the lock file.
 
