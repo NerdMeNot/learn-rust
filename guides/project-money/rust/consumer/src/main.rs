@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use tinymoney::{Amount, Currency, Error, Money, Rounding};
 
 fn symbol(currency: Currency) -> &'static str {
@@ -41,5 +43,12 @@ fn main() -> Result<(), Error> {
         Err(err) => println!("refused: {err}"),
     }
     println!("{:?}", Money::parse("19.999", Currency::Usd));
+
+    let three = NonZeroU32::new(3).expect("3 is not zero");
+    for bill in ["100", "-1"] {
+        let shares = Money::parse(bill, Currency::Usd)?.split(three);
+        let shown: Vec<String> = shares.iter().map(|m| m.to_string()).collect();
+        println!("{bill} split three ways: {}", shown.join(", "));
+    }
     Ok(())
 }
