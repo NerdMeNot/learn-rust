@@ -5,7 +5,9 @@ description: "Structured logging in Rust with tracing: fields instead of strings
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-tracing is a Rust framework for logging and diagnostics, developed in the [tokio-rs](https://github.com/tokio-rs/tracing) organisation on GitHub. Like Go's `log/slog`, Python's structlog or C#'s Serilog, it records structured fields, not just text. It adds spans, which tag every log line inside a piece of work, such as one request.
+A log line that says `cache miss` is no help when a hundred requests are in flight. You want to know which request it belongs to. tracing is a Rust framework for logging and diagnostics that records structured fields, not only text, like Go's `log/slog`, Python's structlog or C#'s Serilog. It adds spans: wrap a piece of work, such as one request, in a span, and every log line inside it carries the span's fields.
+
+By the end of this page you'll log with fields, tag lines with spans, and pick the level at runtime with `RUST_LOG`. tracing is developed in the [tokio-rs](https://github.com/tokio-rs/tracing) organisation on GitHub.
 
 <Remember>Log with `info!(field = value, "message")`. Wrap a piece of work in a span to tag everything inside it.</Remember>
 
@@ -22,7 +24,7 @@ tracing is a Rust framework for logging and diagnostics, developed in the [tokio
 - **Fields** are `name = value` before the message. Use `?value` to record a value with its `Debug` format and `%value` for its `Display` format ([Printing and Formatting](/learn/formatting/) covers both traits). Numbers, booleans and strings need neither (`id` and `title` below).
 - **Spans** are like `logger.With(...)` in slog, since both attach fields to the lines logged through them (a span tags the lines logged while it is entered). A span also knows when the work starts and ends. Those moments are not logged unless you ask the subscriber to (see below), and a span entered with `enter()` exits when its guard is dropped.
 
-By default the formatter puts a timestamp at the start of every line and writes to stdout. This page's program calls `without_time()` so that its output is the same on every run (and `with_target(false)` to leave out the module path). Here is the default, with the timestamp swapped for a fixed word by `sed` (the command also has `-q` to hide Cargo's own lines and `2>/dev/null`, which shows the log lines are on stdout):
+Your own output will have timestamps. By default the formatter puts one at the start of every line and writes to stdout. This page's program calls `without_time()` so that its output is the same on every run (and `with_target(false)` to leave out the module path). Here's the default, with the timestamp swapped for a fixed word by `sed`. The command also has `-q` to hide Cargo's own lines, and `2>/dev/null`, which shows the log lines are on stdout:
 
 <Files guide="tracing" dir="snippet-stamps" files={["src/main.rs"]} run="stamps" />
 
@@ -34,7 +36,7 @@ This program logs plain fields, `?` and `%` fields, two spans inside each other,
 
 The inner span exits first: guards are dropped in the reverse of the order they were made ([Ownership](/learn/ownership/#scopes-drop-order-and-let-_) covers drop order). Every line inside both spans carries both sets of fields, outer first.
 
-In async code, do not hold the guard from `span.enter()` across an `.await`. The docs for [`Span`](https://docs.rs/tracing/0.1.44/tracing/struct.Span.html#in-asynchronous-code) say it gives an incorrect trace, because another task can then run while your span is still entered. They point to `Span::in_scope` for a synchronous section and the `Instrument` trait for a future, and the [`instrument`](https://docs.rs/tracing/0.1.44/tracing/attr.instrument.html) docs say `async fn`s can carry the attribute. No async example was run for this page; [Async with Tokio](/build/tokio/) covers the runtime.
+One trap in async code: don't hold the guard from `span.enter()` across an `.await`. The docs for [`Span`](https://docs.rs/tracing/0.1.44/tracing/struct.Span.html#in-asynchronous-code) say it gives an incorrect trace, because another task can then run while your span is still entered. They point to `Span::in_scope` for a synchronous section and the `Instrument` trait for a future, and the [`instrument`](https://docs.rs/tracing/0.1.44/tracing/attr.instrument.html) docs say `async fn`s can carry the attribute. No async example was run for this page; [Async with Tokio](/build/tokio/) covers the runtime.
 
 ## Choosing levels at runtime
 
@@ -44,7 +46,12 @@ The `RUST_LOG` variable picks which levels are shown, if you ask for it. Turn on
 
 <Session guide="tracing" run="env" />
 
-Two details came from running it. The feature alone is not enough: the builder in the first program does not read `RUST_LOG` (with the feature on, `RUST_LOG=debug` still hid a `debug!` line), hence `with_env_filter`. And an `EnvFilter` made with `from_default_env` from an unset `RUST_LOG` shows only errors (the [docs](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/filter/struct.EnvFilter.html) say a default directive enabling the ERROR level is added; with the feature on, `fmt::init()` printed an ERROR event and no info, warn or debug line when I ran it). `try_from_default_env`, which this program uses, returns an error when the variable is unset instead, so the program falls back to `info`. The [directive syntax](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/filter/struct.EnvFilter.html#directives) can also filter by module.
+Two things only showed up when I ran it.
+
+- **The feature alone is not enough.** The builder in the first program doesn't read `RUST_LOG`: with the feature on, `RUST_LOG=debug` still hid a `debug!` line. Hence `with_env_filter`.
+- **An unset `RUST_LOG` can mean errors only.** An `EnvFilter` made with `from_default_env` from an unset `RUST_LOG` shows only errors (the [docs](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/filter/struct.EnvFilter.html) say a default directive enabling the ERROR level is added; with the feature on, `fmt::init()` printed an ERROR event and no info, warn or debug line when I ran it). `try_from_default_env`, which this program uses, returns an error when the variable is unset instead, so the program falls back to `info`.
+
+The [directive syntax](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/filter/struct.EnvFilter.html#directives) can also filter by module.
 
 ## The same job in your language
 
@@ -65,7 +72,7 @@ Only the Go row was run as a logging program; the gotcha below runs a different 
 
 ## Try it yourself
 
-Nothing checks these for you. Each one was run in the image behind this page, and the output shown is what it printed.
+Nothing checks these for you. Each was run in the image behind this page.
 
 1. **Change the level.** Run the `env` program above with no variable, then as `RUST_LOG=debug cargo run` and as `RUST_LOG=warn cargo run`. With `debug` the `cache miss` line appears first; with `warn` only the `slow response` line is left.
 2. **Read the exits.** In the `spans` output above, find the `exit` lines for `outer` and `inner`. `inner` exits first, then `outer`.

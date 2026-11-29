@@ -5,7 +5,9 @@ description: "Data parallelism in Rust with Rayon: swap iter() for par_iter() an
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-[Threads](/learn/threads/) showed how to split work across threads by hand. **Rayon** does the splitting for you. Its docs call it "a data-parallelism library that makes it easy to convert sequential computations into parallel", and say it "guarantees data-race free executions and takes advantage of parallelism when sensible, based on work-load at runtime".
+You have a loop over a million items and a machine with several cores, and only one of them is busy. [Threads](/learn/threads/) showed how to split the work across threads by hand: cut the ranges, start the threads, add up the pieces. **Rayon** does the splitting for you. Often the change is one word: `iter()` becomes `par_iter()`.
+
+Its docs call it "a data-parallelism library that makes it easy to convert sequential computations into parallel", and say it "guarantees data-race free executions and takes advantage of parallelism when sensible, based on work-load at runtime". By the end of this page you'll know when that one-word change is safe, when it gives a different answer, and when it makes things slower.
 
 <Remember>Change `iter()` to `par_iter()` and the closures run on a pool of threads. Whatever they share has to be `Sync`, and the compiler checks that.</Remember>
 
@@ -25,7 +27,7 @@ import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components
 
 ## The pool, `join` and `scope`
 
-Rayon starts a global pool of worker threads the first time you use it. Its docs say the default size is `RAYON_NUM_THREADS` if that is set, and otherwise the number of logical CPUs, and they warn that this default may change. If your code relies on a number, set the number. This image reported one thread per CPU, and the variable overrode it:
+How many threads will your loop use? Rayon starts a global pool of worker threads the first time you use it. Its docs say the default size is `RAYON_NUM_THREADS` if that is set, and otherwise the number of logical CPUs, and they warn that this default may change. If your code relies on a number, set the number. This image reported one thread per CPU, and the variable overrode it:
 
 <Session guide="rayon" run="pool" />
 
@@ -39,7 +41,9 @@ Rayon starts a global pool of worker threads the first time you use it. Its docs
 
 ## Sharing, panics and grouping
 
-Closures that all write to one place need a lock or an atomic ([Shared State](/learn/shared-state/)). Two of the five ways below need no shared state at all, which is the better shape: each piece returns a value and Rayon combines them (`sum`, or `fold` then `reduce`). The mutex works, but only one closure at a time can be inside it. Pushing into a shared `Vec` keeps every item, but promises no order, so the program sorts before comparing:
+Closures that all write to one place need a lock or an atomic ([Shared State](/learn/shared-state/)). Two of the five ways below need no shared state at all, and that's the better shape: each piece returns a value and Rayon combines them (`sum`, or `fold` then `reduce`).
+
+The mutex works, but only one closure at a time can be inside it. Pushing into a shared `Vec` keeps every item, but promises no order, so the program sorts before comparing:
 
 <Files guide="rayon" dir="snippet-shared" files={["src/main.rs"]} run="shared" />
 
@@ -47,15 +51,15 @@ A panic in a closure travels back to the code that called Rayon, here caught wit
 
 <Files guide="rayon" dir="snippet-panic" files={["src/main.rs"]} run="panic" />
 
-`reduce` and `sum` may group the items any way they like. The `reduce` docs say that "the order in which op will be applied to reduce the result is not fully specified. So op should be associative or else the results will be non-deterministic". The `sum` docs say the same about floating-point `+`. Subtraction is not associative, so the last line depends on how the thousand numbers were split. It can differ from run to run and from machine to machine; in this run the two results were different:
+This one can give you a different answer each run. `reduce` and `sum` may group the items any way they like. The `reduce` docs say that "the order in which op will be applied to reduce the result is not fully specified. So op should be associative or else the results will be non-deterministic". The `sum` docs say the same about floating-point `+`. Subtraction is not associative, so the last line depends on how the thousand numbers were split. It can differ from run to run and from machine to machine; in this run the two results were different:
 
 <Files guide="rayon" dir="snippet-grouping" files={["src/main.rs"]} run="grouping" />
 
 ## When it is not worth it
 
-Parallel is not automatically faster: handing work to other threads has a cost, and for a small input that cost can be larger than the work. The `join` docs also assume the closures are CPU-bound: if one waits on the network, "the overall performance may be poor". So: big enough CPU-bound work, and no waiting inside the closures. For async code see [Rayon with Tokio](/build/rayon-tokio/), which builds on [Async with Tokio](/build/tokio/).
+Parallel isn't automatically faster. Handing work to other threads has a cost, and for a small input that cost can be larger than the work. The `join` docs also assume the closures are CPU-bound: if one waits on the network, "the overall performance may be poor". So: big enough CPU-bound work, and no waiting inside the closures. For async code see [Rayon with Tokio](/build/rayon-tokio/), which builds on [Async with Tokio](/build/tokio/).
 
-This is the only timing on the page. It is a release build, after a warm-up call so the pool is already running, and it is one run on this VM, 8 cores (colima), varies. In this run the parallel version printed the larger time for 10 items and the smaller for a million. The program asserts that both give the same total. It says nothing about where the break-even is for your work, so measure yours:
+This is the only timing on the page: a release build, after a warm-up call so the pool is already running, one run on this VM, 8 cores (colima), varies. In this run the parallel version printed the larger time for 10 items and the smaller for a million. The program asserts that both give the same total. It says nothing about where the break-even is for your work, so measure yours:
 
 <Files guide="rayon" dir="snippet-timing" files={["src/main.rs"]} run="timing" />
 
@@ -79,7 +83,9 @@ I wrote the same job, the sum of squares of 1 to 1,000,000, the way each languag
 
 <GuideGotcha guide="rayon" />
 
-The Python tab above says whether the race shows up depends on the size of the loop. This session runs the same program five times at each of three sizes and prints `exact` when the total was right and `lost` when updates were lost. It is a count over five runs here, not a rule about Python. In the run when this page was written, 1,000,000 numbers gave the exact total every time, 2,000,000 lost updates in some runs and not in others, and 8,000,000 lost updates every time. The counts change from run to run; earlier checks of this page showed the same pattern.
+The Python tab above says whether the race shows up depends on the size of the loop. This session runs the same program five times at each of three sizes and prints `exact` when the total was right and `lost` when updates were lost.
+
+In the run when this page was written, 1,000,000 numbers gave the exact total every time, 2,000,000 lost updates in some runs and not in others, and 8,000,000 lost updates every time. That's a count over five runs here, not a rule about Python. The counts change from run to run; earlier checks of this page showed the same pattern.
 
 <Session guide="rayon" run="python-sizes" />
 

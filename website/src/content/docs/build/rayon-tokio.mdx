@@ -5,7 +5,9 @@ description: "Mixing CPU-heavy work with async in Rust: spawn_blocking for block
 
 import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components/guide'
 
-[Tokio](/build/tokio/) runs async code on a few threads, and it can switch from one task to another only at an `.await`. [rayon](https://docs.rs/rayon/1.12.0/rayon/) runs work on its own pool of threads: `par_iter()` hands the pieces of a collection to those threads and returns when they are all done. Put the two together and one question matters: which thread is waiting?
+Put a heavy loop inside an async handler and every other task waiting for that thread waits with it. [Tokio](/build/tokio/) runs async code on a few threads, and it can switch from one task to another only at an `.await`; a loop with no `.await` in it doesn't give the thread back until it's done.
+
+[rayon](https://docs.rs/rayon/1.12.0/rayon/) runs work on its own pool of threads: `par_iter()` hands the pieces of a collection to those threads and returns when they are all done. Put the two together and one question matters: which thread is waiting? By the end of this page you'll have an async function that hands a parallel parse to rayon and a file read to Tokio's blocking pool, without stalling the runtime.
 
 <Remember>Work with no `.await` in it, a parallel loop included, should not run for long on a runtime thread. A blocking call goes to `spawn_blocking`. Parallel CPU work goes to `rayon::spawn`, and the async side waits on a `oneshot` channel.</Remember>
 
@@ -22,11 +24,17 @@ import { Files, GuideGotcha, Remember, Session, Tree } from '../../../components
 - **`oneshot`** carries one value back. Its docs say "Since the send method is not async, it can be used anywhere", so a rayon thread can call `send`, and `rx.await` makes the task wait without holding a thread. The [Tokio docs](https://docs.rs/tokio/1.54.1/tokio/index.html#cpu-bound-tasks-and-blocking-code) give this as the hint for rayon.
 - **`spawn_blocking`** runs a closure on a thread from Tokio's separate blocking pool. The docs say it is for "non-async operations that eventually finish on their own", and the default limit on those threads is 512 ([`max_blocking_threads`](https://docs.rs/tokio/1.54.1/tokio/runtime/struct.Builder.html)). Here it reads a file.
 - **The handles are awaited in order**, so the output is in request order. The Go version gets the same effect with one result slot per request. In an axum handler, which is an `async fn` too, you would call `parse_all(...).await` the same way ([axum](/build/axum/)).
-- **Is it worth it?** Alice Ryhl's article on blocking, about a sum, says that "unless the array is very very large" computing it "is probably cheap enough that you can just do it directly in Tokio". The three-line inputs here are only to keep the output short. Neither source gives a size to switch at, so measure your own workload.
+- **Is it worth it?** Not always. Alice Ryhl's article on blocking, about a sum, says that "unless the array is very very large" computing it "is probably cheap enough that you can just do it directly in Tokio". The three-line inputs here are only to keep the output short. Neither source gives a size to switch at, so measure your own workload.
 
 ## Two pools, two sizes
 
-Each pool sizes itself. Tokio's default is "the number of cores available to the system", from [`available_parallelism`](/learn/threads/#how-many-threads) (I read that call in the [tokio 1.54.1 source](https://docs.rs/tokio/1.54.1/src/tokio/loom/std/mod.rs.html); the Tokio docs only say "cores"), and rayon's is the number of logical CPUs, unless `TOKIO_WORKER_THREADS` or `RAYON_NUM_THREADS` is set ([`num_threads`](https://docs.rs/rayon/1.12.0/rayon/struct.ThreadPoolBuilder.html)). The run asserts that both defaults matched in this image, then sets 2 and 3 by hand and shows `par_iter` staying on the rayon threads. Neither pool sizes itself from the other, so on a busy N-core machine there can be N runtime workers and N rayon threads wanting to run. I did not measure what that costs.
+Each pool sizes itself, and neither knows about the other.
+
+- Tokio's default is "the number of cores available to the system", from [`available_parallelism`](/learn/threads/#how-many-threads) (I read that call in the [tokio 1.54.1 source](https://docs.rs/tokio/1.54.1/src/tokio/loom/std/mod.rs.html); the Tokio docs only say "cores").
+- rayon's is the number of logical CPUs.
+- Either changes if `TOKIO_WORKER_THREADS` or `RAYON_NUM_THREADS` is set ([`num_threads`](https://docs.rs/rayon/1.12.0/rayon/struct.ThreadPoolBuilder.html)).
+
+The run asserts that both defaults matched in this image, then sets 2 and 3 by hand and shows `par_iter` staying on the rayon threads. Because neither pool sizes itself from the other, on a busy N-core machine there can be N runtime workers and N rayon threads wanting to run. I did not measure what that costs.
 
 <Files guide="rayon-tokio" dir="snippet-pools" files={["src/main.rs"]} run="pools" />
 
@@ -34,7 +42,11 @@ For CPU-bound work the Tokio docs advise "a separate thread pool dedicated to CP
 
 ## Dropping the receiver does not stop the job
 
-If the request is cancelled, the task awaiting the `oneshot` is dropped, and with it the receiver. The rayon job is not told. The run drops the receiver after a job's first of five chunks. The first job ignores that and does all five. The second asks `tx.is_closed()` before each chunk, which the [docs](https://docs.rs/tokio/1.54.1/tokio/sync/oneshot/struct.Sender.html#method.is_closed) say is true once the receiver is dropped, and stops after one. The `halfway`, `go` and `finished` channels in the code (a `std::sync::mpsc` channel and two `oneshot`s) only force that order. Compare [dropping a future](/learn/async-basics/#dropping-a-future-cancels-it). The Tokio docs say a started `spawn_blocking` task cannot be aborted either.
+If the request is cancelled, the task awaiting the `oneshot` is dropped, and with it the receiver. The rayon job isn't told, and keeps burning CPU on an answer nobody will read.
+
+The run drops the receiver after a job's first of five chunks. The first job ignores that and does all five. The second asks `tx.is_closed()` before each chunk, which the [docs](https://docs.rs/tokio/1.54.1/tokio/sync/oneshot/struct.Sender.html#method.is_closed) say is true once the receiver is dropped, and stops after one. The `halfway`, `go` and `finished` channels in the code (a `std::sync::mpsc` channel and two `oneshot`s) only force that order.
+
+Compare [dropping a future](/learn/async-basics/#dropping-a-future-cancels-it). The Tokio docs say a started `spawn_blocking` task cannot be aborted either.
 
 <Files guide="rayon-tokio" dir="snippet-cancel" files={["src/main.rs"]} run="cancel" />
 
