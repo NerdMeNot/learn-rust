@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-A [struct](/learn/structs/) holds data. A **method** is a function that belongs to a type, so you can write `acct.deposit(5)` instead of `deposit(&mut acct, 5)`. This lesson covers writing methods, what the first parameter means, and what Rust uses in place of constructors, overloading and inheritance. Outputs come from Linux on 64-bit ARM.
+A **method** is a function that belongs to a type, so you can write `acct.deposit(5)` instead of `deposit(&mut acct, 5)`. Nothing new there. What's new is that a Rust method has to say what it does with the value you call it on: look at it, change it, or take it away. That's the ownership and borrowing you've already met, wearing method syntax, and it's the heart of this page.
+
+You'll also see what Rust uses instead of constructors, overloading and inheritance. (Outputs come from Linux on 64-bit ARM.)
 
 ## A method is a function with a `self` parameter
 
@@ -17,7 +19,7 @@ A method and a field can share a name: `acct.balance` is the field and `acct.bal
 
 ## What the first parameter means
 
-`deposit` takes `&mut self`, `balance` takes `&self` and `close` takes `self`. They are not three styles. The value you call a method on is the **receiver**, and the first parameter says what the method does with it, in the same words as the [ownership](/learn/ownership/), [borrowing](/learn/borrowing/) and [mutable borrows](/learn/mutable-borrows/) lessons:
+`deposit` takes `&mut self`, `balance` takes `&self` and `close` takes `self`. They aren't three styles. The value you call a method on is the **receiver**, and the first parameter says what the method does with it, in the same words as the [ownership](/learn/ownership/), [borrowing](/learn/borrowing/) and [mutable borrows](/learn/mutable-borrows/) lessons:
 
 | Write | It is short for | The method may | The caller's variable |
 |---|---|---|---|
@@ -26,7 +28,7 @@ A method and a field can share a name: `acct.balance` is the field and `acct.bal
 | `self` | `self: Self` | take the value: drop it, store it, or return it | a plain `let` is enough; the value is **moved**, so the variable can't be used again (a `Copy` type such as a number is copied instead) |
 | `mut self` | `self: Self`, and the method may change it | change the value it now owns, and hand it back | a plain `let` is enough; moved |
 
-`mut self` is the row to read twice. It does not make the caller's variable changeable: the method owns the value it was given, and `mut` lets it change that value before returning it. The builder below uses it.
+`mut self` is the row to read twice. It doesn't make the caller's variable changeable. The method owns the value it was given, and `mut` lets it change that value before returning it. The builder below uses it.
 
 Rule of thumb: start with `&self`, use `&mut self` when the method changes the value, and `self` when it finishes with the value (turns it into something else, or hands its parts on). A method that turns a value into another one and uses it up is conventionally named `into_...` ([API guidelines](https://rust-lang.github.io/api-guidelines/naming.html#ad-hoc-conversions-follow-as_-to_-into_-conventions-c-conv)).
 
@@ -38,7 +40,9 @@ Calling a `&mut self` method on a plain `let` is the other direction, and it is 
 
 <Snippet file="use-after-close.fail.rs" />
 
-The note at the end names the cause: `Account::close` takes ownership of the receiver `self`. That is a [move](/learn/ownership/), the same as passing `acct` to a function. The signature tells every caller what happens, with no documentation to read. So a type can say "after this call you are finished with me". Using something already closed is a run-time error in many languages, and an E0382 here.
+The note at the end names the cause: `Account::close` takes ownership of the receiver `self`. That's a [move](/learn/ownership/), the same as passing `acct` to a function.
+
+This is more useful than it looks. A type can say "after this call you're finished with me", and the signature tells every caller, with no documentation to read. Using something already closed is a run-time error in many languages, and an E0382 here.
 
 <ForLang only="python">
 Python finds out when the program runs:
@@ -95,7 +99,9 @@ Method syntax is shorthand. `Type::method(receiver, arguments)` works for any me
 
 <Snippet file="explicit-call.rs" />
 
-`read` holds a function (`fn(&Account) -> u32` is the type of a function from `&Account` to `u32`). `accounts.iter().map(Account::balance).sum()` calls `balance` on every element of a list and adds the results ([iterators](/learn/iterators/) covers `iter`, `map` and `sum`). The path must name the type that defines the method: `iter` belongs to slices, so `Vec::iter(&v)` is an error (E0599) and `<[i32]>::iter(&v)` works. The dot form is not a value: `let f = acct.deposit;` is an error (E0615), where the path form `Account::deposit` is fine.
+`read` holds a function (`fn(&Account) -> u32` is the type of a function from `&Account` to `u32`). `accounts.iter().map(Account::balance).sum()` calls `balance` on every element of a list and adds the results ([iterators](/learn/iterators/) covers `iter`, `map` and `sum`).
+
+Two snags. The path must name the type that defines the method: `iter` belongs to slices, so `Vec::iter(&v)` is an error (E0599) and `<[i32]>::iter(&v)` works. And the dot form isn't a value: `let f = acct.deposit;` is an error (E0615), where the path form `Account::deposit` is fine.
 
 <ForLang only="java kotlin">
 `Account::balance` is your method reference (`Account::getBalance` in Java).
@@ -127,7 +133,9 @@ A builder method has two possible shapes. This one takes `mut self` and returns 
 
 <Snippet file="builder-consuming.rs" />
 
-It reads like `return this`, but the old name is dead afterwards, which is why a setting made only sometimes needs `req = req.header(...)`. No `String` or `Vec` contents are copied. Here `Request` is its own builder; a separate builder type is worth it when the finished value must be checked or has a different type.
+It reads like `return this`, but the old name is dead afterwards, which is why a setting made only sometimes needs `req = req.header(...)`. No `String` or `Vec` contents are copied.
+
+Here `Request` is its own builder. A separate builder type is worth it when the finished value must be checked or has a different type.
 
 The other shape borrows: `&mut self` in, `&mut Self` out. The builder here is a separate type that makes a `Request` at the end:
 
@@ -182,11 +190,15 @@ Rust hides fields with a different boundary than Java or C#: the **module**. A m
 
 <Snippet file="private.fail.rs" />
 
-Code outside `bank` can call `deposit` and `balance`, but not touch `balance`. Methods are how a type keeps its own rules (a balance that only changes through `deposit`). Hide a field when a rule needs protecting; plain data can stay `pub`. Inside `bank`, any code can touch the fields: the boundary is the module, not the type.
+Code outside `bank` can call `deposit` and `balance`, but not touch `balance`. Methods are how a type keeps its own rules (a balance that only changes through `deposit`). Hide a field when a rule needs protecting; plain data can stay `pub`.
+
+Inside `bank`, any code can touch the fields: the boundary is the module, not the type.
 
 ## Method or function?
 
-Use a method when the code is about one value of the type and reads as `value.action()`, or when the type must protect private fields. Use a plain function when two values play equal parts (`distance(a, b)`), when there is no natural owner, or when the type is not yours. A method is a function with a receiver (`explicit-call.rs`), so the choice is about readability. An *inherent* `impl` block must be in the **crate** that defines the type (a crate is one library or program: everything compiled together; [Reference](https://doc.rust-lang.org/reference/items/implementations.html)), so you can't add inherent methods to `str` or `Vec`. Adding methods to someone else's type works through a trait ([Traits](/learn/traits/)).
+Use a method when the code is about one value of the type and reads as `value.action()`, or when the type must protect private fields. Use a plain function when two values play equal parts (`distance(a, b)`), when there's no natural owner, or when the type isn't yours. A method is a function with a receiver (`explicit-call.rs`), so the choice is about readability.
+
+One limit: an *inherent* `impl` block must be in the **crate** that defines the type (a crate is one library or program: everything compiled together; [Reference](https://doc.rust-lang.org/reference/items/implementations.html)), so you can't add inherent methods to `str` or `Vec`. Adding methods to someone else's type works through a trait ([Traits](/learn/traits/)).
 
 ## Your language's methods in Rust
 
@@ -246,7 +258,9 @@ For a class, `this` is one object reference with no statement of what the method
 | Default arguments, `**kwargs`, optional parameters | None. A struct literal, or a builder |
 | `class B(A)`, `extends` | A field holding the other type (see [below](#no-inheritance)) |
 
-What is new is the mode. In your language every method is in effect `&mut self`: it can read and write, and the caller keeps the object. `&self` (cannot write) and `self` (takes the object away) have no equivalent. The migration rule: getters become `&self`, mutators `&mut self`, and `self` is for a call that ends the object's usefulness. The reason is the aliasing bug from [mutable borrows](/learn/mutable-borrows/).
+What's new is the mode. In your language every method is in effect `&mut self`: it can read and write, and the caller keeps the object. `&self` (can't write) and `self` (takes the object away) have no equivalent.
+
+The migration rule: getters become `&self`, mutators `&mut self`, and `self` is for a call that ends the object's usefulness. The reason is the aliasing bug from [mutable borrows](/learn/mutable-borrows/).
 </ForLang>
 
 <ForLang only="c cpp">
@@ -324,9 +338,13 @@ Virtual functions have a counterpart in [trait objects](/learn/trait-objects/), 
 
 ## How the compiler finds the method
 
-For `receiver.name(...)`, the compiler builds a list of candidate types: the receiver's type `T`, then each type reached by dereferencing (looking through a reference, a `Box`, an `Rc` or another smart pointer, but not a raw pointer), and for an array, the slice it can be viewed as. After each candidate `T` it adds `&T` and `&mut T`. Going down the list, it looks for a method whose `self` has exactly that type. At each type the type's own inherent methods come first, then trait methods. The first match wins, and two matches at the same step are an error: you then say which one with `Type::method(&x)`. This is the rule in the [Rust Reference](https://doc.rust-lang.org/reference/expressions/method-call-expr.html). It is why `rr.balance()` worked on a `&&Account` in `auto-ref.rs`: dereferencing once gives `&Account`, exactly what `balance` wants.
+Ever wondered why `rr.balance()` worked on a `&&Account` in `auto-ref.rs`? Here's the rule, from the [Rust Reference](https://doc.rust-lang.org/reference/expressions/method-call-expr.html).
 
+For `receiver.name(...)`, the compiler builds a list of candidate types: the receiver's type `T`, then each type reached by dereferencing (looking through a reference, a `Box`, an `Rc` or another smart pointer, but not a raw pointer), and for an array, the slice it can be viewed as. After each candidate `T` it adds `&T` and `&mut T`.
 
+Going down the list, it looks for a method whose `self` has exactly that type. At each type the type's own inherent methods come first, then trait methods. The first match wins, and two matches at the same step are an error: you then say which one with `Type::method(&x)`.
+
+So for `rr`, dereferencing once gives `&Account`, exactly what `balance` wants.
 
 ## No inheritance
 
@@ -334,11 +352,13 @@ Rust has no `extends`. A type that reuses another one holds it as a field:
 
 <Snippet file="composition.rs" />
 
-`Savings` has an `Account`, and `deposit` is forwarded by hand. That is more typing than inheritance or Go's embedding. In return, `Savings` offers exactly what you wrote and nothing is overridden behind your back. A `&Savings` is not accepted where a `&Account` is wanted; you pass `&s.account`. Code that must accept several types uses [traits](/learn/traits/).
+`Savings` has an `Account`, and `deposit` is forwarded by hand. That's more typing than inheritance or Go's embedding. In return, `Savings` offers exactly what you wrote, and nothing is overridden behind your back.
+
+A `&Savings` isn't accepted where a `&Account` is wanted; you pass `&s.account`. Code that must accept several types uses [traits](/learn/traits/).
 
 ## Constructors, overloading and default arguments
 
-A constructor is a function, usually `new`; two inherent methods can't share a name; a parameter can't have a default. The answers are different names for different ways to build, a struct literal, and a builder for many settings (above). A builder is more code than a default argument, and that is a real cost of the design.
+A constructor is a function, usually `new`. Two inherent methods can't share a name. A parameter can't have a default. The answers are different names for different ways to build, a struct literal, and a builder for many settings (above). A builder is more code than a default argument, and that's a real cost of the design.
 
 A struct literal is the closest thing to named arguments: `Account { owner: ..., balance: ... }`. It needs a value for every field unless you end it with `..Default::default()` or `..other` ([Structs](/learn/structs/)), and only code that can see the fields can write one.
 

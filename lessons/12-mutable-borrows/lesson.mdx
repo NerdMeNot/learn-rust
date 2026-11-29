@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-[Borrowing](/learn/borrowing/) lent a value out to be read, with `&`. This lesson lends it out to be changed, with `&mut`. One rule governs it, and it explains many of the first errors you will meet. Outputs come from Linux on 64-bit ARM; where a fact depends on the platform or build mode, the text says so.
+[Borrowing](/learn/borrowing/) lent a value out to be read, with `&`. Now you want to lend it out to be *changed*: add to a list, bump a counter, fix a field. That's `&mut`, and it comes with one rule.
+
+That rule is behind many of the first errors you'll meet, and it can feel petty. By the end of the page you'll have seen the bug it stops: a reference into a list that the list has quietly moved away from. (Outputs come from Linux on 64-bit ARM; where a fact depends on the platform or build mode, the text says so.)
 
 ## `&mut`: lend a value to be changed
 
@@ -8,7 +10,7 @@ A `&` reference only looks (a few types in [Shared state](/learn/shared-state/) 
 
 <Snippet file="add-one.rs" />
 
-`*x` means "the value `x` points at". `x` is the reference and `*x` is the number, so `*x += 1` changes the number. Printing and method calls look through a reference for you, so you mostly meet `*` on the left of an assignment.
+`*x` means "the value `x` points at". `x` is the reference and `*x` is the number, so `*x += 1` changes the number. Printing and method calls look through a reference for you, so you'll mostly meet `*` on the left of an assignment.
 
 `add_one_to_copy` is there for comparison: its `mut x: i32` changes the function's *own copy*, and the caller's `n` stays 6. Only `&mut` reaches the caller's variable.
 
@@ -25,7 +27,9 @@ A function that only has a `&` can't push to its list. `items.push(0)` is a **me
 Same E0596, same reason. The fix is `&mut Vec<i32>` in the signature and `add_item(&mut items)` in the caller.
 
 <ForLang only="python typescript java kotlin csharp">
-In your language, a function that takes a list usually can change it, and a plain `list` or `List<Integer>` signature doesn't say. Read-only types exist (Kotlin's `List`, C#'s `IReadOnlyList`, TypeScript's `readonly number[]`), but they restrict only the reference you hold. In Rust the signature says it, and the caller writes `&mut` to agree. Numbers are passed as copies in your language; `&mut i32` is how Rust lets a function change the caller's number (C# has `ref int`).
+In your language, a function that takes a list usually can change it, and a plain `list` or `List<Integer>` signature doesn't say. Read-only types exist (Kotlin's `List`, C#'s `IReadOnlyList`, TypeScript's `readonly number[]`), but they restrict only the reference you hold. In Rust the signature says it, and the caller writes `&mut` to agree.
+
+Numbers are passed as copies in your language; `&mut i32` is how Rust lets a function change the caller's number (C# has `ref int`).
 </ForLang>
 
 <ForLang only="go">
@@ -43,7 +47,7 @@ At any moment, a value can be borrowed in one of two ways:
 - **any number of `&` borrows** (readers), or
 - **exactly one `&mut` borrow** (the writer).
 
-Never both. While the writer exists, nobody else can use the value, not even the owner. Each cell is what happens while the borrow in the row is alive:
+Never both. While the writer exists, nobody else can use the value, not even the owner. Here's what happens while the borrow in each row is alive:
 
 | While this is alive… | another `&` | a `&mut` | the owner reads | the owner assigns |
 |---|---|---|---|---|
@@ -66,7 +70,7 @@ The owner is not exempt. Assigning is E0506 while either kind is alive. Reading 
 
 <Snippet file="owner-uses.fail.rs" />
 
-Each error points at three places: the first borrow, the clashing one, and a *later use* of the first, which keeps it alive across the clash. Without that later use it would compile.
+Each error points at three places: the first borrow, the clashing one, and a *later use* of the first, which keeps it alive across the clash. That third place is the one to look at. Without that later use, the program would compile.
 
 ## A borrow ends at its last use
 
@@ -98,7 +102,7 @@ Loop over the positions that exist now, or collect what to add in a second list 
 
 ## When the rule is in the way
 
-The rule refuses some safe programs. These are the usual ways round it. Stuck on an error you can't fix? See [Working with the Borrow Checker](/learn/borrow-checker/#from-error-to-fix). Otherwise skip to [Going deeper](#why-one-writer-or-many-readers) and come back when the compiler stops you.
+The rule refuses some safe programs. These are the usual ways round it. You don't need them all now: skip to [Going deeper](#why-one-writer-or-many-readers) and come back when the compiler stops you. Stuck on an error you can't fix? See [Working with the Borrow Checker](/learn/borrow-checker/#from-error-to-fix).
 
 ### Handing a `&mut` on
 
@@ -110,13 +114,17 @@ A `&mut` can't be copied, because a copy would be a second writer. `let second =
 
 <Snippet file="reborrow.rs" />
 
-When the parameter is known to be a `&mut`, the compiler lends `r` for the call: a **reborrow**, as if you'd written `&mut *r`. The loan lasts longer if the function returns a reference taken from it ([Returning references](/learn/returning-references/)). A generic parameter (`fn f<T>(t: T)`) has no known `&mut` to reborrow, so it moves `r` instead.
+When the parameter is known to be a `&mut`, the compiler lends `r` for the call: a **reborrow**, as if you'd written `&mut *r`. The loan lasts longer if the function returns a reference taken from it ([Returning references](/learn/returning-references/)).
+
+One catch: a generic parameter (`fn f<T>(t: T)`) has no known `&mut` to reborrow, so it moves `r` instead.
 
 ### Reading while a push is on its way
 
 <Snippet file="push-len.rs" />
 
-`v.push(v.len())` reads `v` while a `&mut v` is on its way. It works because the `&mut` only becomes active when `push` runs, after its arguments are worked out: a [two-phase borrow](https://rustc-dev-guide.rust-lang.org/borrow-check/two-phase-borrows.html). Until then only reads are allowed, and only for borrows the compiler takes for you. A `&mut v` you write is taken first, and an argument that changes `v` is refused:
+`v.push(v.len())` reads `v` while a `&mut v` is on its way. It works because the `&mut` only becomes active when `push` runs, after its arguments are worked out: a [two-phase borrow](https://rustc-dev-guide.rust-lang.org/borrow-check/two-phase-borrows.html).
+
+Until then only reads are allowed, and only for borrows the compiler takes for you. A `&mut v` you write is taken first, and an argument that changes `v` is refused:
 
 <Snippet file="push-len-fn.fail.rs" />
 
@@ -144,7 +152,7 @@ They are most useful inside a function that only has a `&mut`:
 
 <Snippet file="mem-in-fn.rs" />
 
-`drain_log` returns the whole list and leaves an empty one behind. The strings weren't copied: the third line shows the first text at the same address as before. Swapping a `String` or `Vec` exchanges its small header and leaves the text where it is ([the stack and the heap](/learn/stack-heap/)). `take` needs a type with a default value.
+`drain_log` returns the whole list and leaves an empty one behind. The strings weren't copied: the third line shows the first text at the same address as before. Swapping a `String` or `Vec` exchanges its small header and leaves the text where it is ([the stack and the heap](/learn/stack-heap/)). (`take` needs a type with a default value.)
 
 <ForLang only="c cpp">
 These are bitwise moves that run no user code, so they can't throw or panic, unlike `std::swap`, which calls your move constructor and assignment. Rust has no moved-from state: the old name is unusable.
@@ -217,7 +225,9 @@ This is the gotcha at the top of the page. Usually you don't need two references
 
 ## Why one writer or many readers?
 
-The rule can feel too strict for one thread and one list. It targets a problem every language with changeable data meets: **aliasing plus mutation**. Aliasing means two names for the same data. If both can read and one can write, the reader can see the data change under its feet, or follow a pointer to something that no longer exists. Rust forbids the combination. Other languages tolerate it and deal with the consequences, as the rest of this page shows.
+The rule can feel too strict for one thread and one list. But it targets a problem every language with changeable data meets: **aliasing plus mutation**.
+
+Aliasing means two names for the same data. If both can read and one can write, the reader can see the data change under its feet, or follow a pointer to something that no longer exists. Rust forbids the combination. Other languages tolerate it and deal with the consequences, as the rest of this page shows.
 
 ## Two arguments that are the same thing
 
@@ -230,14 +240,16 @@ Rust refuses the call because `total` would be written while `amount` reads the 
 
 <Snippet file="restrict.c" />
 
-With plain pointers the function must be right for both calls: `x` ended at 3 with separate ints and at 4 with one int, because the second `+=` added the new value. With `restrict` the optimiser may assume the pointers differ, and at `-O2` the aliased call gave 3. Breaking the promise is undefined behaviour. The runner compiles with `-Wall`, and GCC 14 warned about this call. It compiles at default optimisation, so the attribute asks for `-O2` on that one function. (g++ spells the keyword `__restrict`.)
+With plain pointers the function must be right for both calls: `x` ended at 3 with separate ints and at 4 with one int, because the second `+=` added the new value. With `restrict` the optimiser may assume the pointers differ, and at `-O2` the aliased call gave 3. Breaking the promise is undefined behaviour.
+
+The runner compiles with `-Wall`, and GCC 14 warned about this call. It compiles at default optimisation, so the attribute asks for `-O2` on that one function. (g++ spells the keyword `__restrict`.)
 
 Rust gives LLVM the same fact: a `&mut` parameter is marked `noalias`, and so is a `&` to data with no interior mutability. Two aliased `&mut` made with [`unsafe`](/learn/unsafe/) are undefined behaviour in Rust too, and [Miri](https://github.com/rust-lang/miri) finds them the way ASan and UBSan find yours. In safe Rust the question never arises.
 </ForLang>
 
 ## A reference into a list that moves
 
-A `Vec` keeps its elements in one block on the [heap](/learn/stack-heap/). When a push doesn't fit, it asks the allocator for a bigger block. If the block can't be extended in place, the elements are moved to a new one and the old one is freed, leaving a reference to an element pointing at freed memory:
+Here's the bug the rule is really about. A `Vec` keeps its elements in one block on the [heap](/learn/stack-heap/). When a push doesn't fit, it asks the allocator for a bigger block. If the block can't be extended in place, the elements are moved to a new one and the old one is freed, leaving a reference to an element pointing at freed memory:
 
 <Memory
   title="let mut v = vec![1, 2, 3, 4];   let first = &v[0];"
@@ -266,7 +278,11 @@ This program can't hold a reference across the push, but it can compare `as_ptr(
 
 <Snippet file="grow.rs" />
 
-Capacity went from 4 to 8 both times, but only the second `Vec` got a new buffer. In the first the buffer stayed put, probably because nothing sat after it, so the allocator could extend it in place. Whether a push moves the elements depends on the allocator, which a program can't know in advance, so the compiler treats every push as if it might. This is a debug build; with `rustc -O` the unused `_neighbour` is removed and both stay put. The capacity numbers are what this version of `Vec` does, not a rule.
+Capacity went from 4 to 8 both times, but only the second `Vec` got a new buffer. In the first the buffer stayed put, probably because nothing sat after it, so the allocator could extend it in place.
+
+That's the point. Whether a push moves the elements depends on the allocator, which a program can't know in advance, so the compiler treats every push as if it might.
+
+(This is a debug build; with `rustc -O` the unused `_neighbour` is removed and both stay put. The capacity numbers are what this version of `Vec` does, not a rule.)
 
 <ForLang only="java kotlin csharp python typescript">
 This story is C-flavoured. A `Vec<i32>` holds its numbers inline. A Java `ArrayList`, Python `list` or TypeScript array holds *references* to objects, and the runtime keeps those objects alive, so a push can't leave your object dangling. What you meet instead is below.
@@ -278,7 +294,7 @@ In Rust the move is a bitwise copy; `std::vector` uses `move_if_noexcept`, which
 
 ## Changing a list while looping over it
 
-Rust refuses it (`loop-push.fail.rs` above). Each row names its test; the program for your language follows.
+Rust refuses it (`loop-push.fail.rs` above). Every other language lets you try, and they don't agree on what happens. Each row names its test; the program for your language follows.
 
 | Language | Test | What happened |
 |---|---|---|
@@ -367,7 +383,9 @@ C++ also has [`std::shared_mutex`](https://en.cppreference.com/w/cpp/thread/shar
 - **A signature that says a lot.** `&T`, `&mut T` and `T` usually say whether a function reads, changes or takes its argument. (Interior-mutable types change through a `&`; a `Copy` type isn't consumed.)
 - **Optimisation the compiler can trust.** If a `&mut` is the only way to reach a value, the compiler can assume nothing else changes it. With `rustc -O --emit=llvm-ir` a `&mut i32` parameter comes out marked `noalias` for LLVM, the compiler backend ([Rustonomicon](https://doc.rust-lang.org/nomicon/aliasing.html)). Whether that speeds up a given program depends on the program; this lesson claims no number.
 
-The rule has a price: it refuses safe programs, like two `&mut` to elements 0 and 2, which never overlap. You work round it as above. Some designs don't fit at all, such as two objects that both hold a mutable pointer to a third. For those, some types change data through a shared `&`. `Cell` only copies values in and out, so it can't clash; `RefCell` and `Mutex` check the rule while the program runs ([`RefCell` in Smart pointers](/learn/smart-pointers/#cell-and-refcell-change-it-through-a-shared-reference), [`Mutex` in Shared state](/learn/shared-state/)).
+The rule has a price: it refuses safe programs, like two `&mut` to elements 0 and 2, which never overlap. You work round it as above.
+
+Some designs don't fit at all, such as two objects that both hold a mutable pointer to a third. For those, some types change data through a shared `&`. `Cell` only copies values in and out, so it can't clash; `RefCell` and `Mutex` check the rule while the program runs ([`RefCell` in Smart pointers](/learn/smart-pointers/#cell-and-refcell-change-it-through-a-shared-reference), [`Mutex` in Shared state](/learn/shared-state/)).
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

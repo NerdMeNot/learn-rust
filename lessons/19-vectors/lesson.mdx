@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1. Where a fact depends on the platform, the text says so.
+`Vec` is the list you'll use most, and most of it works the way your language's list does. The surprises come in three places: `let first = names[0]` won't compile for a list of strings, an index past the end stops the program, and you can't change a list while something is still looking at it. Each one has a good reason, and a short fix.
+
+(Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1. Where a fact depends on the platform, the text says so.)
 
 ## Making a Vec
 
@@ -27,7 +29,7 @@ Reading a position that does not exist is not an `Option`: `v[i]` **panics**, wh
 
 <Snippet file="out-of-bounds.panic.rs" />
 
-Safe Rust checks every index. Use `v[i]` when a missing item would be a bug, and `get(i)` when it is a normal case (user input, a lookup that might miss). The index must be a `usize` (an unsigned number the size of an address), not an `i32`:
+Safe Rust checks every index. Use `v[i]` when a missing item would be a bug, and `get(i)` when it's a normal case (user input, a lookup that might miss). The index must be a `usize` (an unsigned number the size of an address), not an `i32`:
 
 <Snippet file="index-i32.fail.rs" />
 
@@ -156,7 +158,9 @@ Each non-empty row is its own heap block, so rows can differ in length, at the c
 
 ## Owning the items
 
-`let x = v[0]` copies a number out, but a `String` is never copied by accident, so `let first = names[0]` is the [gotcha at the top of the page](#gotcha) (E0507, "cannot move out of index"). So is any item that is not `Copy`, a row of a `Vec<Vec<T>>` included. This is the rule from [Ownership and Moves](/learn/ownership/#moving-out-of-things): a list owns its items, so taking one out must leave something valid behind. The ways to say what you mean:
+`let x = v[0]` copies a number out. But a `String` is never copied by accident, so `let first = names[0]` is the [gotcha at the top of the page](#gotcha) (E0507, "cannot move out of index"). So is any item that isn't `Copy`, a row of a `Vec<Vec<T>>` included.
+
+This is the rule from [Ownership and Moves](/learn/ownership/#moving-out-of-things): a list owns its items, so taking one out must leave something valid behind. Here are the ways to say what you mean:
 
 <Snippet file="owning.rs" />
 
@@ -225,7 +229,9 @@ A `Vec<i32>` stores the numbers side by side ([where the bytes live](#where-the-
 
 <Snippet file="oob.java" />
 
-`subList` is a live view that can do more than a Rust slice: besides overwriting items (like `&mut v[a..b]`) it can `add` to the parent or `clear` a range, which a slice cannot; `drain(a..b)` deletes a range. Change an `ArrayList`'s size behind the view, use the view, and it throws (the docs call this undefined). Rust refuses to compile that ([below](#changing-a-list-you-are-reading)).
+`subList` is a live view that can do more than a Rust slice: besides overwriting items (like `&mut v[a..b]`) it can `add` to the parent or `clear` a range, which a slice can't; `drain(a..b)` deletes a range.
+
+The catch: change an `ArrayList`'s size behind the view, use the view, and it throws (the docs call this undefined). Rust refuses to compile that ([below](#changing-a-list-you-are-reading)).
 
 <Snippet file="sublist-stale.crash.java" />
 
@@ -430,7 +436,9 @@ A `Vec` has a **length** (items held) and a **capacity** (items that fit in its 
   caption="The four items were copied across, the fifth was written, and three cells of spare room remain. If the allocator could extend the block in place, `old` and `new` would be the same address and nothing would be freed."
 />
 
-`with_capacity(40)` never moves, because the room was reserved first (the docs recommend it when you know the size). `truncate` and `clear` keep the memory; `shrink_to_fit` asks for capacity to match the length, and the docs say the result depends on the allocator. `reserve(extra)` makes room for `extra` items beyond the length: `vec![1, 2, 3]` with `reserve(5)` has capacity 8, not 5.
+`with_capacity(40)` never moves, because the room was reserved first (the docs recommend it when you know the size).
+
+`truncate` and `clear` keep the memory; `shrink_to_fit` asks for capacity to match the length, and the docs say the result depends on the allocator. `reserve(extra)` makes room for `extra` items beyond the length: `vec![1, 2, 3]` with `reserve(5)` has capacity 8, not 5.
 
 The compiler cannot know whether a push will move the items, so it treats every push as one that might. That is why a reference into a `Vec` cannot survive a `push`: [Mutable borrows](/learn/mutable-borrows/#a-reference-into-a-list-that-moves) draws the dangling reference this would leave.
 
@@ -487,7 +495,7 @@ Any call that needs `&mut self` is a writer: `push`, `clear`, `remove`, `sort`. 
 
 <Snippet file="slice-then-clear.fail.rs" />
 
-Take the slice after the change, or copy the part you need with `to_vec()` first. [Mutable borrows](/learn/mutable-borrows/#changing-a-list-while-looping-over-it) shows the loop version and other languages. This is the biggest idea Rust adds to lists: the view and the list cannot both be live when the list changes.
+This is the biggest idea Rust adds to lists: the view and the list can't both be live when the list changes. Take the slice after the change, or copy the part you need with `to_vec()` first. [Mutable borrows](/learn/mutable-borrows/#changing-a-list-while-looping-over-it) shows the loop version and other languages.
 
 <ForLang only="c cpp">
 

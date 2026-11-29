@@ -1,10 +1,16 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
+The last lesson left you with a problem. Hand a `String` to a function and it's gone. Hand over a `Vec` and you never see it again, unless the function hands it back. `clone()` works, but it copies everything. What you actually want is to let the function *look* at your value and leave it with you.
+
+That's borrowing.
+
 ## A reference is a read-only address
 
-A **reference** is the address of a value that already exists. `&x` makes one. Through it you can look at `x`, not change it. It copies nothing and it owns nothing: the value still belongs to its owner, who decides when it is dropped (freed at the end of its scope, as the [ownership lesson](/learn/ownership/) showed). Making a reference is called **borrowing**: you look at something that belongs to someone else.
+A **reference** is the address of a value that already exists. `&x` makes one. Through it you can look at `x`, but not change it.
 
-The borrow lasts until the **last use** of the reference, the last line that mentions it. That is the whole idea. The rest of this lesson is what it buys you, and the errors you get when you break it. The part of the compiler that checks it is the **borrow checker**.
+A reference copies nothing and owns nothing. The value still belongs to its owner, who decides when it's dropped (freed at the end of its scope, as the [ownership lesson](/learn/ownership/) showed). Making a reference is called **borrowing**: you look at something that belongs to someone else.
+
+The borrow lasts until the **last use** of the reference, the last line that mentions it. That's the whole idea. The rest of this lesson is what it buys you, and the errors you get when you break it. The part of the compiler that checks it is the **borrow checker**.
 
 <Memory
   title="let x = 42;   let r = &x;   let v = vec![1, 2, 3];   let rv = &v;"
@@ -67,7 +73,7 @@ Here is the difference for 10 MB of data. The function can tell whether it was h
   caption="The borrow is a 16-byte address and length pointing into the buffer that is already there. The clone had to allocate and fill a whole new one."
 />
 
-Cloning is not wrong: for a short string it costs nothing you will notice ([when to worry](/learn/ownership/#clone)). But borrowing is the default when a function only reads, because it copies nothing (just an address) and it keeps the caller in charge of the value.
+Cloning isn't wrong: for a short string it costs nothing you'll notice ([when to worry](/learn/ownership/#clone)). But when a function only reads, borrow. It copies nothing (just an address), and it keeps the caller in charge of the value.
 
 ## Signatures: what a function may do with your value
 
@@ -84,11 +90,15 @@ The [ownership lesson](/learn/ownership/#functions-own-borrow-or-borrow-mutably)
 In Python and TypeScript every call hands the function the same object, and nothing in the signature says whether it will change it. In Rust the signature says so, and the compiler holds the function to it.
 </ForLang>
 
-Two conventions let a reading function accept the most callers: write **`&str` rather than `&String`**, and **`&[T]` rather than `&Vec<T>`**. A **slice**, `&[i32]`, is a view of numbers stored in a row: an address and a length. It can cover a whole `Vec`, an array, or part of one. `&str` is the same for text.
+Two habits let a reading function accept the most callers: write **`&str` rather than `&String`**, and **`&[T]` rather than `&Vec<T>`**.
+
+A **slice**, `&[i32]`, is a view of numbers stored in a row: an address and a length. It can cover a whole `Vec`, an array, or part of one. `&str` is the same for text.
 
 <Snippet file="signatures.rs" />
 
-`largest` took a `Vec`, an array and part of a `Vec` with one signature. `is_greeting` took a `String`, a string literal and part of a `String`. `shout` builds new text, so it returns a `String` the caller owns. (Inside `largest`, `for x in xs` hands out each item as a reference, so `*x` is the number itself, as in the last section.) A slice in memory:
+One signature, many callers. `largest` took a `Vec`, an array and part of a `Vec`. `is_greeting` took a `String`, a string literal and part of a `String`. `shout` builds new text, so it returns a `String` the caller owns.
+
+(Inside `largest`, `for x in xs` hands out each item as a reference, so `*x` is the number itself, as in the last section.) Here's a slice in memory:
 
 <Memory
   title="let v = vec![10, 20, 30, 40];   let all: &[i32] = &v;   let tail: &[i32] = &v[1..];"
@@ -117,7 +127,7 @@ A Go `[]int` is a pointer, a length and a capacity: the same three cells as the 
 
 ## How long a borrow lasts
 
-A borrow lasts from the `&` to the last use of the reference, not to the end of the block it was written in. Here `name` is borrowed and then moved. This compiles because `r` is not used after the move:
+A borrow lasts from the `&` to the last use of the reference, not to the end of the block it was written in. Here `name` is borrowed and then moved. This compiles, because `r` isn't used after the move:
 
 <Snippet file="borrow-ends.rs" />
 
@@ -157,11 +167,17 @@ The compiler knows where each value is dropped (the [ownership lesson](/learn/ow
 
 <Snippet file="scope-extent.rs" />
 
-So the errors to recognise are E0382 (a value used after it moved: [the gotcha above](#gotcha), fixed by passing `&value`), E0505 and E0597. Each one shows where the borrow starts and the later line that uses it. A function that returns a reference can also fail with E0106, when the compiler can't tell which argument the result borrows from; [returning references](/learn/returning-references/) covers it. Stuck on an error you can't fix? See [Working with the Borrow Checker](/learn/borrow-checker/#from-error-to-fix).
+So far, the errors to recognise are:
+
+- **E0382**: a value used after it moved ([the gotcha above](#gotcha)), fixed by passing `&value`.
+- **E0505**: a value moved while it's borrowed.
+- **E0597**: a value that doesn't live long enough for its reference.
+
+Each one shows where the borrow starts and the later line that uses it. A function that returns a reference can also fail with E0106, when the compiler can't tell which argument the result borrows from; [returning references](/learn/returning-references/) covers it. Stuck on an error you can't fix? See [Working with the Borrow Checker](/learn/borrow-checker/#from-error-to-fix).
 
 ## Many readers, no writers
 
-Any number of `&` references to one value can exist at once. For ordinary types none of them can change the value, so they cannot disagree. A function that only reads can be called with each of them:
+Any number of `&` references to one value can exist at once. For ordinary types none of them can change the value, so they can't disagree. A function that only reads can be called with each of them:
 
 <Snippet file="many-readers.rs" />
 
@@ -171,14 +187,14 @@ Through a `&` you can't change an ordinary value:
 
 <Snippet file="change-through-shared.fail.rs" />
 
-E0596 says `scores` is a `&` reference, and the `help:` is the answer: a `&mut`. The rules for `&mut` are the subject of the [next lesson](/learn/mutable-borrows/). In short, while a `&mut` exists, nothing else may use the value at all: many readers, or one writer, never both.
+E0596 says `scores` is a `&` reference, and the `help:` is the answer: a `&mut`. The rules for `&mut` are the [next lesson](/learn/mutable-borrows/). The short version: while a `&mut` exists, nothing else may use the value at all. Many readers, or one writer, never both.
 
 <ForLang only="go" title="Why bother, when Go has pointers?">
 Go has pointers and slices, and a garbage collector keeps what they point at alive. What Go leaves to you is who may change the data while someone else holds a pointer into it. Both programs compile and run.
 
 <Snippet file="stale-pointer.go" />
 
-`p` points at `a[0]`. `a` had no spare room, so `append` copied the elements to a new array and `a` moved to it. `*p = 100` wrote into the old array, so `a[0]` is still 7. The garbage collector kept the old array alive, so nothing crashed; the program is just wrong.
+`p` points at `a[0]`. `a` had no spare room, so `append` copied the elements to a new array and `a` moved to it. `*p = 100` wrote into the old array, so `a[0]` is still 7. The garbage collector kept the old array alive, so nothing crashed. The program is just wrong.
 
 <Snippet file="capacity-aliasing.go" />
 
@@ -188,7 +204,11 @@ Rust's answer is the rule you just met: while a `&` exists, nothing may change t
 
 <Snippet file="push-while-borrowed.fail.rs" />
 
-E0502 is the next lesson's error: `push` needs to change `a` while `p` still reads it. Go gets its safety from the garbage collector, escape analysis and convention. Rust has no collector and checks the aliasing rule at compile time, on every path in safe code. Go's own tools are weaker: `go vet` is heuristic (its documentation says so), and `go run -race` only reports races that happen during that run. The same rule keeps two threads from changing data at once ([Shared state](/learn/shared-state/)). The price in Rust is that some fine code is rejected and you restructure it.
+E0502 is the next lesson's error: `push` needs to change `a` while `p` still reads it.
+
+Go gets its safety from the garbage collector, escape analysis and convention. Rust has no collector and checks the aliasing rule at compile time, on every path in safe code. Go's own tools are weaker: `go vet` is heuristic (its documentation says so), and `go run -race` only reports races that happen during that run.
+
+The same rule keeps two threads from changing data at once ([Shared state](/learn/shared-state/)). The price in Rust is that some fine code is rejected and you restructure it.
 </ForLang>
 
 <p class="lr-layer" id="layer-practice">Practice</p>
@@ -220,9 +240,11 @@ Every error above comes from two rules:
 1. **A reference must never outlive the value it points to.** (E0597, and E0515 when a function returns a reference to its own local.)
 2. **While a value is borrowed, nothing may change it, move it or drop it.** (E0505 for a move, E0502 and E0499 for a change; the next lesson.)
 
-Together they mean that in safe Rust, a reference you hold points at a value that still exists and that no other code changes, apart from the interior-mutability types. In safe Rust no reference can read freed memory. Those types change through a shared reference on purpose, and stay safe in other ways: `Cell` only copies values in and out, `RefCell` checks at run time, and `Mutex` and atomics coordinate threads ([Shared state](/learn/shared-state/)).
+Together they mean that in safe Rust, a reference you hold points at a value that still exists and that no other code changes. No reference can read freed memory.
 
-The checks happen when the program is compiled and add no instructions to the running program: a reference is just an address. The checking is also **local**: the compiler looks at one function at a time, and a function's signature is all it knows about the others. That is why a function that returns a reference has to say which argument it borrows from, when more than one could be the source.
+The exception is the interior-mutability types, which change through a shared reference on purpose and stay safe in other ways: `Cell` only copies values in and out, `RefCell` checks at run time, and `Mutex` and atomics coordinate threads ([Shared state](/learn/shared-state/)).
+
+The checks happen when the program is compiled and add no instructions to the running program: a reference is just an address. The checking is also **local**. The compiler looks at one function at a time, and a function's signature is all it knows about the others. That's why a function that returns a reference has to say which argument it borrows from, when more than one could be the source.
 
 One detail about "last use": if the reference sits inside a value that has a `Drop`, running the drop counts as a use. `Guard<'a>` holds a borrowed `name` (`'a` names how long the borrow lasts; [Lifetimes](/learn/lifetimes/) comes later). Moving `name` fails, because `guard`'s `drop` runs at the end of `main` and reads `name`:
 
@@ -230,7 +252,9 @@ One detail about "last use": if the reference sits inside a value that has a `Dr
 
 ## `&String` becomes `&str` by itself
 
-Why did `is_greeting(&owned)` work when `owned` is a `String` and the parameter is a `&str`? Where the compiler knows which type a reference should have, such as a function argument or a `let` with a written type, it converts a `&String` to a `&str` for you. This is **deref coercion**. It works because `String` implements `Deref<Target = str>` ([Traits](/learn/traits/) explains). `&Vec<T>` to `&[T]` works the same way. The conversion goes from the type that implements `Deref` to its target, not back.
+Why did `is_greeting(&owned)` work when `owned` is a `String` and the parameter is a `&str`? Where the compiler knows which type a reference should have, such as a function argument or a `let` with a written type, it converts a `&String` to a `&str` for you. This is **deref coercion**.
+
+It works because `String` implements `Deref<Target = str>` ([Traits](/learn/traits/) explains). `&Vec<T>` to `&[T]` works the same way. The conversion goes from the type that implements `Deref` to its target, not back.
 
 <Snippet file="coercion.rs" />
 

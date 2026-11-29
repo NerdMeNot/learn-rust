@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-A **struct** groups several values under one name, each with a name of its own. It is how you make a type for a real thing in your program: a user, a point, a config. Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1; where a fact depends on the machine or the compiler version, the text says so.
+You already know structs, or classes, or records. A **struct** groups several values under one name, each with a name of its own: a user, a point, a config. Rust's version will feel familiar for about a minute. Then it refuses to fill in a missing field for you, refuses `mut` on a single field, and moves the whole struct when you assign it. Most of this page is about those differences.
+
+(Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1; where a fact depends on the machine or the compiler version, the text says so.)
 
 ## Defining and building a struct
 
@@ -28,7 +30,7 @@ When a variable has the same name as the field, write the name once. This is com
 
 <Snippet file="shorthand.rs" />
 
-Rust has no constructors. A plain function that returns the struct does the job. By habit it is called `new`, and it lives in an `impl` block, which the [next lesson](/learn/methods/) covers.
+Rust has no constructors. A plain function that returns the struct does the job. By habit it's called `new`, and it lives in an `impl` block, which the [next lesson](/learn/methods/) covers.
 
 ## Building one struct from another
 
@@ -36,7 +38,7 @@ Rust has no constructors. A plain function that returns the struct does the job.
 
 <Snippet file="update.rs" />
 
-In the first case, `base` is still whole because `..base` only took `retries` and `verbose`, which are copied. If `..base` has to supply a `String` or any other owned value, that value is **moved** out of `base`, as in `let b = a;` ([Ownership](/learn/ownership/)). Then `base` can't be used as a whole:
+In the first case, `base` is still whole because `..base` only took `retries` and `verbose`, which are copied. But if `..base` has to supply a `String` or any other owned value, that value is **moved** out of `base`, as in `let b = a;` ([Ownership](/learn/ownership/)). Then `base` can't be used as a whole:
 
 <Snippet file="update-moves.fail.rs" />
 
@@ -68,7 +70,7 @@ In a Java, Kotlin, Python or TypeScript class, a field holding another object ho
 
 ## Derive: asking the compiler for standard behaviour
 
-A new struct can't do much: it can't be printed, compared or copied. `#[derive(…)]` above a struct asks the compiler to write that code for you, using the fields. Each name in the list is a **trait**: a named ability a type can have. [Traits](/learn/traits/) come later; for now each one is a switch.
+A new struct can't do much. It can't be printed, compared or copied. `#[derive(…)]` above a struct asks the compiler to write that code for you, using the fields. Each name in the list is a **trait**: a named ability a type can have. [Traits](/learn/traits/) come later; for now, think of each one as a switch.
 
 | Derive | What you get | Needs |
 |---|---|---|
@@ -83,7 +85,9 @@ A new struct can't do much: it can't be printed, compared or copied. `#[derive(�
 
 <Snippet file="derive.rs" />
 
-`1.10 > 1.9` is true because the derived comparison looks at `major` first, then `minor`, as numbers. The `Partial` versions exist because `f64` has a value, `NaN` ("not a number"), that is not equal to itself, as the last line shows. A struct holding an `f64` can derive `PartialEq` but not `Eq`: that is a compile error (E0277). And `#[derive(Copy)]` on a struct with a `String` is refused (E0204), because a bitwise copy of a `String` would mean two owners of one heap block.
+`1.10 > 1.9` is true because the derived comparison looks at `major` first, then `minor`, as numbers.
+
+Why the odd `Partial` names? Because `f64` has a value, `NaN` ("not a number"), that isn't equal to itself, as the last line shows. So a struct holding an `f64` can derive `PartialEq` but not `Eq`: that's a compile error (E0277). And `#[derive(Copy)]` on a struct with a `String` is refused (E0204), because a bitwise copy of a `String` would mean two owners of one heap block.
 
 `Hash` plus `Eq` lets a struct be an item in a set, or a key in a [map](/learn/maps/) (covered later):
 
@@ -115,7 +119,7 @@ The fix is the one from [Borrowing](/learn/borrowing/): take `&Order`, unless th
 
 ## Structs that own data, and structs that borrow
 
-Every struct so far *owns* its fields. A `String` field owns its text, a `Vec<String>` field owns its list, and when the struct goes away its fields are freed with it. This is the default, and the right choice for most structs.
+Every struct so far *owns* its fields. A `String` field owns its text, a `Vec<String>` field owns its list, and when the struct goes away its fields are freed with it. That's the default, and the right choice for most structs.
 
 A field can also be a reference, like `&str`, which borrows text owned by someone else. Rust must then know that the struct will not outlive that text. You write that down with a **lifetime**, which is the later lesson [Lifetimes](/learn/lifetimes/). Until then, the compiler asks for it:
 
@@ -133,7 +137,7 @@ Code inside `shop` can read `price_cents`:
 
 <Snippet file="privacy.rs" />
 
-Code outside the module can't build an `Item` with a literal either, because a literal must name every field, private ones included (E0451). The module offers a function like `make_item` instead. So a private field can be changed later without breaking code outside the module.
+Code outside the module can't build an `Item` with a literal either, because a literal must name every field, private ones included (E0451). The module offers a function like `make_item` instead. The payoff: a private field can be changed later without breaking code outside the module.
 
 ## Structs in your language
 
@@ -169,7 +173,9 @@ A Go defined type is already a newtype, and the compiler refuses the wrong one, 
 
 <Snippet file="newtype-literal.fail.rs" />
 
-Rust refuses `describe(1200.0)`: you write `Meters(1200.0)`. Embedding does two jobs in Go: it saves writing the path to inner fields, and it makes the outer type satisfy interfaces by promotion. Rust does not promote automatically. You write the path (`a.user.name`), or write a small forwarding function. Traits cover the interface half, [later](/learn/traits/). Note the shared slice in Go's copy:
+Rust refuses `describe(1200.0)`: you write `Meters(1200.0)`.
+
+Embedding does two jobs in Go: it saves writing the path to inner fields, and it makes the outer type satisfy interfaces by promotion. Rust doesn't promote automatically. You write the path (`a.user.name`), or write a small forwarding function. Traits cover the interface half, [later](/learn/traits/). Note the shared slice in Go's copy:
 
 <Snippet file="embedded.go" />
 
@@ -353,7 +359,7 @@ What is promised and what is only what happened here? The [Rust Reference](https
 
 Use `#[repr(C)]` when another program expects exactly this layout, such as C code you call. For files and network messages, write the fields one at a time: padding bytes hold no meaningful value, and byte order is yours to choose. Otherwise leave the default.
 
-For one struct, the saving is nothing. For ten million in a `Vec` it is 4 bytes each here, which is 40 MB. You never need to choose it, and your code should not depend on the field order or the size unless you wrote `#[repr(C)]`.
+Does the saving matter? For one struct, no. For ten million in a `Vec` it's 4 bytes each here, which is 40 MB. You never need to choose it, and your code shouldn't depend on the field order or the size unless you wrote `#[repr(C)]`.
 
 <ForLang only="c">
 

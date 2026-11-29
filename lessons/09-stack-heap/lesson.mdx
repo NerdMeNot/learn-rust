@@ -1,14 +1,14 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Later lessons say "this lives on the stack" or "this frees the heap memory". This lesson explains those words once. It also answers the question that comes before them: when you write `let b = a`, what does a Rust variable hold?
+Write `let b = a`, change `b`, and look at `a`. In Java or Python, `a` changed too. In Rust it didn't. That one difference is what the next few lessons are built on, so it's worth seeing exactly why.
 
-Sizes come from Linux on a 64-bit ARM machine.
+By the end of this page you'll know what a Rust variable holds, what "on the stack" and "on the heap" mean when later lessons say them, and why some values get copied while others get moved. (Sizes below come from Linux on a 64-bit ARM machine.)
 
 ## A variable holds the value
 
 In Java, Kotlin, Python, TypeScript and C# classes, a variable that holds an object holds a **reference**: an arrow to an object that lives somewhere else. `b = a` copies the arrow, so two names lead to one object. The quick comparison at the top of this page showed it: change `b`, and `a` changes too.
 
-In Rust a variable holds **the value itself**, as a C struct, a Go struct or a C# `struct` already does. `let b = a` makes `b` hold its own copy of the bytes:
+In Rust a variable holds **the value itself**, the way a C struct, a Go struct or a C# `struct` does. `let b = a` gives `b` its own copy of the bytes:
 
 <Snippet file="holds-value.rs" />
 
@@ -46,7 +46,11 @@ In Java every `Point` is an object and an array of points is an array of referen
 
 <Snippet file="object-sizes.java" />
 
-It printed `28 MB`, `4 MB` and `20 MB` (rounded, and specific to this JVM and its default settings; the extract runs it twice and flags any difference). In Rust a `Vec` of a million 8-byte `Point`s is one 8 MB block and a `Vec<i32>` is 4 MB. So the reference model costs about 28 bytes per `Point` instead of 8, and 20 per boxed `Integer` instead of 4. These objects are stored in an array, so the JIT cannot drop their allocation; it can do that only for an object that stays inside one compiled, inlined region ([HotSpot's escape analysis](https://docs.oracle.com/en/java/javase/25/vm/java-hotspot-virtual-machine-performance-enhancements.html#JSJVM-GUID-6BD8FCB5-995B-4AE9-BFAA-B2C7DE2BA5CD)).
+It printed `28 MB`, `4 MB` and `20 MB` (rounded, and specific to this JVM and its default settings; the extract runs it twice and flags any difference).
+
+In Rust a `Vec` of a million 8-byte `Point`s is one 8 MB block and a `Vec<i32>` is 4 MB. So the reference model costs about 28 bytes per `Point` instead of 8, and 20 per boxed `Integer` instead of 4.
+
+The JIT can't save you here. These objects are stored in an array, and it can drop an allocation only for an object that stays inside one compiled, inlined region ([HotSpot's escape analysis](https://docs.oracle.com/en/java/javase/25/vm/java-hotspot-virtual-machine-performance-enhancements.html#JSJVM-GUID-6BD8FCB5-995B-4AE9-BFAA-B2C7DE2BA5CD)).
 
 - **Primitives.** A Java `int` is held directly in a local or field, but boxed in `List<Integer>`, in generics and in Kotlin's `Int?`. A Java `int[5]` is a heap object; a Rust `[i32; 5]` sits inline. A Kotlin `@JvmInline value class` can avoid the object for one wrapped value; a `data class` cannot.
 - **The heap.** Rust's heap is a malloc-style allocator that doesn't move objects, so an address stays fixed until freed. JVM and CLR heaps bump a pointer in a thread-local buffer, which is cheap; their costs are collector work, cache misses and object headers.
@@ -55,7 +59,7 @@ It printed `28 MB`, `4 MB` and `20 MB` (rounded, and specific to this JVM and it
 - **The surprise.** A `struct` holding a `string` or `List` copies the reference, so two structs still share one object. Rust refuses: a struct holding a `String` can't be `Copy`, so assigning it moves it.
 </ForLang>
 
-Rust does have references, written `&` ([below](#references-and-box)), and `Rc` for several owners of one value. You ask for both; nothing is shared unless you do.
+Rust does have references, written `&` ([below](#references-and-box)), and `Rc` for several owners of one value. But you have to ask. Nothing is shared unless you do.
 
 ## The stack
 
@@ -63,7 +67,7 @@ A running program keeps most of its data in two places. The first is the **stack
 
 Every function call gets a **frame**: a block of memory for its parameters and local variables. When the function returns, its frame is given back. Frames are added and removed at the same end, like a stack of plates.
 
-This makes the stack cheap: no allocator has to search for room, and giving a frame back is just moving one pointer. (Destructors of locals still run.) The price is that everything in a frame has a size the compiler knows at compile time; it reserves what it needs.
+That makes the stack cheap. No allocator has to search for room, and giving a frame back means moving one pointer. (Destructors of locals still run.) The catch: everything in a frame needs a size the compiler knows at compile time, so it can reserve the room up front.
 
 <Snippet file="nested-calls.rs" />
 
@@ -83,24 +87,24 @@ This makes the stack cheap: no allocator has to search for room, and giving a fr
   caption="Three frames, the newest last. When square returns, its frame is gone."
 />
 
-This is the model to think in. The real machine is cleverer: the compiler may keep a variable in a CPU register (a storage slot inside the processor), remove it, or merge a small function into its caller. None of that changes what your program does.
+Think in this model. The real machine is cleverer: the compiler may keep a variable in a CPU register (a storage slot inside the processor), remove it, or merge a small function into its caller. None of that changes what your program does.
 
 ## The heap
 
 The second place is the **heap**, a large pool of memory the program asks for while it runs. You ask an **allocator** (the code that hands out heap memory) for some bytes; it finds a free spot that big and gives you a **pointer**, the address of that spot. When you are finished, the memory is given back for reuse.
 
-Two common reasons to use the heap are:
+You reach for the heap for two common reasons:
 
 - **The size isn't known at compile time:** the text a user types, or the items in a list that grows.
 - **The data must outlive the function that made it.** A frame is gone when its function returns; heap memory stays until it is given back.
 
-Heap data costs more than the stack: you follow a pointer, and Rust's allocator is a malloc-style one that has to find a free spot of the right size ([`std::alloc`](https://doc.rust-lang.org/std/alloc/index.html)). Garbage-collected runtimes allocate differently. The Rust Book's [stack and heap section](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html#the-stack-and-the-heap) has more.
+Heap data costs more than the stack. You follow a pointer, and Rust's allocator is a malloc-style one that has to find a free spot of the right size ([`std::alloc`](https://doc.rust-lang.org/std/alloc/index.html)). Garbage-collected runtimes allocate differently. The Rust Book's [stack and heap section](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html#the-stack-and-the-heap) has more.
 
-`String`, `Vec` and `Box` own heap memory. A `&str` is text you can read but don't own; a `String` is text you own and can grow (the [Strings lesson](/learn/strings/) has the full story). A `String` is a small fixed-size header in the variable (a pointer to the text, the length in bytes and the capacity reserved) plus the text on the heap:
+`String`, `Vec` and `Box` own heap memory. (A `&str` is text you can read but don't own; a `String` is text you own and can grow. The [Strings lesson](/learn/strings/) has the full story.) A `String` is two parts: a small fixed-size header in the variable (a pointer to the text, the length in bytes and the capacity reserved), and the text on the heap:
 
 <Snippet file="heap-string.rs" />
 
-Both `String` variables take 24 bytes, whether the text is 5 bytes or 1,000. An array variable grows with its elements, because it keeps them inside. That is the key difference between a fixed-size value and one that owns heap memory.
+Both `String` variables take 24 bytes, whether the text is 5 bytes or 1,000. An array variable grows with its elements, because it keeps them inside. That's the whole difference between a fixed-size value and one that owns heap memory.
 
 <Memory
   title='let s = String::from("hello");'
@@ -111,21 +115,23 @@ Both `String` variables take 24 bytes, whether the text is 5 bytes or 1,000. An 
   caption="The header is on the stack and has the same size however long the text is. The arrow is the pointer. When `s` goes out of scope, the heap bytes are given back."
 />
 
-Who gives the heap bytes back, and when, is what [ownership](/learn/ownership/) is about. In short, the variable that owns the memory gives it back when it goes out of scope, at the end of its `{ }` block. You never write the call.
+Who gives the heap bytes back, and when? That's what [ownership](/learn/ownership/) is about. The short answer: the variable that owns the memory gives it back when it goes out of scope, at the end of its `{ }` block. You never write the call.
 
 ## Copy values and moved values
 
-Now `let b = a` has a precise meaning: the **variable's bytes are copied** into `b`. The two cases differ in what those bytes are.
+Now `let b = a` has a precise meaning: the **variable's bytes are copied** into `b`. What changes from type to type is what those bytes are.
 
-For a number, the bytes are the whole value, so `b` is an independent copy and both names stay usable. Such a type is called `Copy`. `Point` is `Copy` only because of its `derive` line. Take the line away and it is moved like a `String`, as the compiler shows:
+For a number, the bytes are the whole value, so `b` is an independent copy and both names stay usable. Such a type is called `Copy`. `Point` is `Copy` only because of its `derive` line. Take that line away and it gets moved like a `String`:
 
 <Snippet file="point-moves.fail.rs" />
 
-For a type that owns heap memory, the bytes are only the header. In Python, `b = a` on a string just works. In Rust it does not:
+For a type that owns heap memory, the bytes are only the header. In Python, `b = a` on a string works fine. In Rust it doesn't:
 
 <Snippet file="use-after-move.fail.rs" />
 
-Two copies of the header would hold the same pointer, so both would try to give the text back at the end of scope. That is a **double free**: the same memory returned twice, which corrupts the allocator's bookkeeping and is a classic source of security holes. So Rust **moves** the String: the header is copied to `b`, the heap data stays where it is, and `a` can no longer be used. This program shows both cases:
+Why so strict? Two copies of the header would hold the same pointer, so both would try to give the text back at the end of scope. That's a **double free**: the same memory returned twice, which corrupts the allocator's bookkeeping and is a classic source of security holes.
+
+So Rust **moves** the String. The header is copied to `b`, the heap data stays where it is, and `a` can no longer be used. This program shows both cases:
 
 <Snippet file="copy-or-move.rs" />
 
@@ -164,7 +170,7 @@ A `Vec<i32>` is 24 bytes whether it holds three items or three million, because 
 
 ## References and Box
 
-Two more kinds of value hold an address instead of the data.
+Two more kinds of value hold an address instead of the data:
 
 - **A reference**, written `&x`, is the address of a value that lives elsewhere; taking one doesn't copy the value. It is a pointer-sized variable (8 bytes here; a reference to a `str` or a slice also carries a length).
 - **A `Box<T>`** puts one `T` on the heap and holds the pointer.
@@ -194,7 +200,11 @@ The stack has a fixed size. For the main thread on Linux it is typically 8 MiB; 
 
 <Snippet file="recursion.panic.rs" />
 
-`depth(1_000)` works. In a debug build (as on this page) every frame stays alive, and a hundred million frames don't fit. An optimised build may turn this recursion into a loop, so don't rely on the result. The output is not a normal panic: there is no `panicked at` line, only the two lines about the overflow, and the process aborts. A large local array lives in its frame too, so tens of millions of bytes would not fit in 8 MiB either. Use a `Vec` for large data and a loop instead of deep recursion.
+`depth(1_000)` works. In a debug build (as on this page) every frame stays alive, and a hundred million frames don't fit. An optimised build may turn this recursion into a loop, so don't rely on the result.
+
+Notice the output isn't a normal panic. There's no `panicked at` line, only the two lines about the overflow, and the process aborts.
+
+A large local array lives in its frame too, so tens of millions of bytes wouldn't fit in 8 MiB either. Use a `Vec` for large data and a loop instead of deep recursion.
 
 <ForLang only="java kotlin csharp">
 Java throws a `StackOverflowError` that you can catch. Rust and .NET abort the process (in this site's runner .NET printed `Stack overflow.` and exited with code 134). Java's `-Xss` flag and the stack size of spawned threads differ from 8 MiB.

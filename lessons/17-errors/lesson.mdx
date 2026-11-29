@@ -1,5 +1,7 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
+Rust has no exceptions. Nothing gets thrown from three calls down in code you didn't know could fail. A function that can fail says so in its return type, and one character, `?`, passes the failure up to the caller. First, though, Rust asks you to sort failures into two piles.
+
 ## Two kinds of failure
 
 Rust splits failures into two kinds and gives each its own tool.
@@ -19,7 +21,7 @@ A value that is merely missing, such as a search that found nothing, is not a fa
 
 <Snippet file="matching.rs" />
 
-`parse` can fail, so it returns a `Result`. You cannot use the number without opening it first, and `match` will not compile unless you handle both arms. The `{e}` and `{:?}` texts above come from the same `ParseIntError`.
+`parse` can fail, so it returns a `Result`. You can't use the number without opening it first, and `match` won't compile unless you handle both arms. The `{e}` and `{:?}` texts above come from the same `ParseIntError`.
 
 ## `?`: pass the error up
 
@@ -27,7 +29,7 @@ Most functions can do nothing useful about an error except hand it to their call
 
 <Snippet file="question-mark.rs" />
 
-After an expression that returns a `Result`, `?` means: if it is `Ok`, take the value out and carry on. If it is `Err`, return that error from the whole function, right now. The happy path stays a straight line, and each `?` marks a place where the function may return early.
+After an expression that returns a `Result`, `?` means: if it's `Ok`, take the value out and carry on. If it's `Err`, return that error from the whole function, right now. The happy path stays a straight line, and each `?` marks a place where the function may return early.
 
 Here is the same function with the `?` written out as a `match`:
 
@@ -77,7 +79,13 @@ A panic stops the code at the spot where something impossible happened. The most
 
 <Snippet file="unwrap-err.panic.rs" />
 
-Read it from the top. `thread 'main' (1) panicked at src/main.rs:3:36:` gives the thread (`main`, then its id number, which differs between runs) and the place: line 3, column 36. The next line is the message; for `unwrap` it shows the error's `Debug` form (the `{:?}` text). The `note:` says that setting `RUST_BACKTRACE=1` makes a panic also print a backtrace, the calls that led here ([the Book, chapter 9.1](https://doc.rust-lang.org/book/ch09-01-unrecoverable-errors-with-panic.html)). A panic on the main thread ends the program with exit code 101 (with the default unwinding, [below](#exit-codes)).
+Read it from the top:
+
+- `thread 'main' (1) panicked at src/main.rs:3:36:` gives the thread (`main`, then its id number, which differs between runs) and the place: line 3, column 36.
+- The next line is the message. For `unwrap` it shows the error's `Debug` form (the `{:?}` text).
+- The `note:` says that setting `RUST_BACKTRACE=1` makes a panic also print a backtrace, the calls that led here ([the Book, chapter 9.1](https://doc.rust-lang.org/book/ch09-01-unrecoverable-errors-with-panic.html)).
+
+A panic on the main thread ends the program with exit code 101 (with the default unwinding, [below](#exit-codes)).
 
 By default a panic **unwinds**: Rust walks back up the call stack and cleans up each function's values. The Book describes a `panic = "abort"` setting in `Cargo.toml` that skips the cleanup and ends the program at once.
 
@@ -95,7 +103,7 @@ The Book's rule of thumb: return a `Result` when failure can happen in a correct
 
 ## `unwrap` and `expect`
 
-`unwrap` says "I am sure this worked, and if I am wrong, stop." It is what an uncaught exception does elsewhere, minus the traceback. `expect("why")` adds your message in front of the error, so the panic explains your assumption:
+`unwrap` says "I'm sure this worked, and if I'm wrong, stop." It's what an uncaught exception does elsewhere, minus the traceback. `expect("why")` adds your message in front of the error, so the panic explains your assumption:
 
 <Snippet file="expect-err.panic.rs" />
 
@@ -142,15 +150,17 @@ Note the last row: `""` splits into one empty piece, which is not a number. The 
 
 ## Your own error type
 
-A `String` error works for a first draft, but a caller cannot tell failures apart without comparing text. The usual answer is an `enum` with one variant per way to fail. Variants can carry data, as [Enums](/learn/enums/) showed:
+A `String` error works for a first draft, but a caller can't tell failures apart without comparing text. The usual answer is an `enum` with one variant per way to fail. Variants can carry data, as [Enums](/learn/enums/) showed:
 
 <Snippet file="custom-error.rs" />
 
 Four parts:
 - `#[derive(Debug)]` gives the `Debug:` lines, the shape of the value for programmers.
-- `impl fmt::Display for ConfigError` writes the message a person reads, the `Display:` lines (what `{}` prints). An `impl` block holds the functions of a type, as in [Methods](/learn/methods/). This one reads `impl Trait for Type`: a **trait** is a named set of functions a type promises to provide, much like an interface, and `Display` is the one `{}` asks for ([Traits](/learn/traits/) covers them). For now read it as "here is how to print a `ConfigError`". `write!` is `println!` that writes into `f`. `fmt::Result` is a short name for `Result<(), fmt::Error>`.
+- `impl fmt::Display for ConfigError` writes the message a person reads, the `Display:` lines (what `{}` prints). Read it as "here's how to print a `ConfigError`" (more on `impl Trait for Type` below the list). `write!` is `println!` that writes into `f`. `fmt::Result` is a short name for `Result<(), fmt::Error>`.
 - `impl Error for ConfigError` marks the type as an error, which `Box<dyn Error>` and other tools need. It requires `Debug` and `Display`. Its `source` method is optional: it returns the error that caused this one, or `None`. Copy that signature as written. A message describes its own level and leaves the cause to `source`, so the cause is not printed twice.
 - `impl From<ParseIntError> for ConfigError` is the function `?` calls. Because it exists, `text.parse()?` compiles in a function that returns `Result<_, ConfigError>`, and `NotANumber` is built for you. When two failures of one type need different context, use `map_err` instead.
+
+About `impl Trait for Type`: an `impl` block holds the functions of a type, as in [Methods](/learn/methods/), and a **trait** is a named set of functions a type promises to provide, much like an interface. `Display` is the one `{}` asks for ([Traits](/learn/traits/) covers them).
 
 The `match` in `fmt` has no `_` arm, so a new variant makes the compiler list every `match` that needs one.
 
@@ -160,7 +170,9 @@ When you do not care which errors there are, only that they are errors (a small 
 
 <Snippet file="boxed.rs" />
 
-Read `Box<dyn Error>` as "some error, of a type decided when the program runs". `dyn` marks a type not fixed at compile time. A `Box` is a pointer to a value on the heap, and the value is any type that implements `Error`. ([Trait objects](/learn/trait-objects/) get their own lesson later; the [picture below](#what-a-result-looks-like-in-memory) shows what is inside.) `?` turns any type that implements `Error` into one. So does `.into()`, which is `From` seen from the other side, and it also turns a `&str` or `String` into one.
+Read `Box<dyn Error>` as "some error, of a type decided when the program runs". `dyn` marks a type not fixed at compile time. A `Box` is a pointer to a value on the heap, and the value is any type that implements `Error`. ([Trait objects](/learn/trait-objects/) get their own lesson later; the [picture below](#what-a-result-looks-like-in-memory) shows what's inside.)
+
+`?` turns any type that implements `Error` into one. So does `.into()`, which is `From` seen from the other side, and it also turns a `&str` or `String` into one.
 
 The price is that the type is hidden. `downcast_ref` asks "was it this one?", but a `match` on an enum is nicer. Many projects use their own enum in libraries and `Box<dyn Error>` in applications.
 
@@ -178,7 +190,7 @@ When `main` returns an `Err`, the program prints `Error:` and the error's `Debug
 
 <Snippet file="main-err.panic.rs" />
 
-Note what is not there: no stack trace, and `RUST_BACKTRACE=1` does not add one (that variable is for panics). A plain error value does not record where it was created. That is a real cost when debugging, and why people add context as errors travel up.
+Notice what's missing: no stack trace, and `RUST_BACKTRACE=1` doesn't add one (that variable is for panics). A plain error value doesn't record where it was created. That's a real cost when debugging, and why people add context as errors travel up.
 
 ## Exit codes
 
@@ -288,7 +300,11 @@ An uncaught exception in Java prints a stack trace:
 
 </ForLang>
 
-**What Rust gives up.** An exception carries a stack trace by default. A returned `Err` does not (compare `main-err.panic.rs` above: one line), so you add context as the error travels up. `throws A, B` grows by itself as you call more methods, where Rust needs you to write the enum or the box. And a new failure deep in the code changes every signature above it, as with checked exceptions. `?` is a cost on every fallible call. Exceptions are lighter for one job: with unchecked exceptions, a failure that every layer would only pass along needs no code in the middle layers.
+**What Rust gives up.**
+
+- An exception carries a stack trace by default. A returned `Err` doesn't (compare `main-err.panic.rs` above: one line), so you add context as the error travels up.
+- `throws A, B` grows by itself as you call more methods, where Rust needs you to write the enum or the box. And a new failure deep in the code changes every signature above it, as with checked exceptions.
+- `?` is a cost on every fallible call. Exceptions are lighter for one job: with unchecked exceptions, a failure that every layer would only pass along needs no code in the middle layers.
 
 **What Rust gains.** Every function that can fail in an expected way says so in its type, by convention. The early returns are visible at the call site, as `?`. And a `Result` is a value, so you can collect a list of them. One more difference: Rust's `assert!` is always on, where Java's `assert` is off unless you pass `-ea`.
 
@@ -342,7 +358,7 @@ It is the same idea, but a convention you write and follow yourself, and any lib
 
 </ForLang>
 
-**What Rust gives up.** A `raise` can come from anywhere. In Rust, making a deep function fallible changes the signatures above it (or needs a `Box<dyn Error>`), every fallible call carries a `?`, and you write the error types: `custom-error.rs` needs an enum and four `impl` blocks where Python needs a three-line class. A returned `Err` carries no traceback.
+**What Rust gives up.** A `raise` can come from anywhere. In Rust, making a deep function fallible changes the signatures above it (or needs a `Box<dyn Error>`), and every fallible call carries a `?`. You also write the error types: `custom-error.rs` needs an enum and four `impl` blocks where Python needs a three-line class. And a returned `Err` carries no traceback.
 
 **What Rust gains.** No uncaught `KeyError` three layers down: the signature tells you. And `unwrap` is the honest name for what your code does today when it does not catch: it ends the program.
 
