@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-A **pattern** is a shape a value can have, with names where you want to keep a part. Matching a value against it either fails or gives each name its part, and taking a value apart this way is called **destructuring**. [Match](/learn/match/) is where you met patterns (literals, ranges, guards, slices) and this page does not repeat it. It covers the other places a pattern can stand, what a pattern does to ownership, and the small rules (`_` against `_name`, `&`) that trip people up. Outputs come from Linux on 64-bit ARM with Rust 1.99.1.
+You've used patterns in every `match` so far. They show up in more places than that, and they quietly decide whether each part of your value is moved, copied or borrowed. That last part, plus a couple of small rules (`_` against `_name`, `&`), is what trips people up, so a good part of this page is about it.
+
+A **pattern** is a shape a value can have, with names where you want to keep a part. Matching a value against it either fails or gives each name its part; taking a value apart this way is called **destructuring**. [Match](/learn/match/) covered the basics (literals, ranges, guards, slices), and this page doesn't repeat them. (Outputs come from Linux on 64-bit ARM with Rust 1.99.1.)
 
 ## Patterns stand in many places
 
@@ -24,7 +26,9 @@ A closure is a small unnamed function ([Closures](/learn/closures/)). `Some(..)`
 
 ## Patterns that must always fit
 
-A pattern that fits every value of its type is **irrefutable**: `(a, b)` for a pair, `Point { x, y }`, `_`. One that can fail is **refutable**: `Some(n)`, `Ok(n)`, `1..=5`. The last column of the table is the rule. [Declarations and types](/learn/declarations-types/#patterns-in-let-and-shadowing) showed the error for `let` and its fix, `let ... else`. The other places that need a pattern which always fits say the same, and none of them has an `else` to add:
+A pattern that fits every value of its type is **irrefutable**: `(a, b)` for a pair, `Point { x, y }`, `_`. One that can fail is **refutable**: `Some(n)`, `Ok(n)`, `1..=5`. The last column of the table is the rule.
+
+[Declarations and types](/learn/declarations-types/#patterns-in-let-and-shadowing) showed the error for `let` and its fix, `let ... else`. The other places that need a pattern which always fits say the same, and none of them has an `else` to add:
 
 <Snippet file="refutable-places.fail.rs" />
 
@@ -58,13 +62,17 @@ A slice pattern fits an array or a slice, not a `Vec` ([Match](/learn/match/#lis
 
 ## A name always binds
 
-A name in a pattern is a new variable, not a comparison; the exception is a `const`, which is compared ([Match](/learn/match/#a-name-in-a-pattern-binds-it-does-not-compare)). That includes the name of an enum variant written without its path, which the compiler catches (E0170, shown in [Enums](/learn/enums/#use-enum)). A `static` is not compared either. A name that matches a `static` would be read as a new binding, and the compiler refuses it (E0530):
+A name in a pattern is a new variable, not a comparison. The exception is a `const`, which is compared ([Match](/learn/match/#a-name-in-a-pattern-binds-it-does-not-compare)).
+
+That includes the name of an enum variant written without its path, which the compiler catches (E0170, shown in [Enums](/learn/enums/#use-enum)). A `static` isn't compared either. A name that matches a `static` would be read as a new binding, and the compiler refuses it (E0530):
 
 <Snippet file="static-pattern.fail.rs" />
 
 ## `_` ignores, `_name` binds
 
-`_` is a pattern that fits anything and binds nothing. A name that starts with an underscore is a normal variable that only tells the compiler not to warn when it is unused. The difference shows when the value is not `Copy`: `_` leaves it where it is, and `_name` moves it. Inside a pattern, `let (_, right) = pair;` moves only the right half.
+They look almost the same, and they aren't. `_` is a pattern that fits anything and binds nothing. A name that starts with an underscore is a normal variable that only tells the compiler not to warn when it's unused.
+
+The difference shows when the value isn't `Copy`: `_` leaves it where it is, and `_name` moves it. Inside a pattern, `let (_, right) = pair;` moves only the right half.
 
 <Snippet file="underscore.rs" />
 
@@ -90,7 +98,9 @@ A related surprise: a `&i32` cannot be compared with `60`.
 
 <Snippet file="ref-compare.fail.rs" />
 
-Write `*score > 60`, or `for &score in &scores`. Closure parameters are patterns too, which is why `|&x|` and `|&&x|` appear in iterator chains ([Iterators](/learn/iterators/) explains the references being taken off). For a part that is not `Copy`, a `&` pattern cannot work, because it would move the part out of a borrowed value:
+Write `*score > 60`, or `for &score in &scores`. Closure parameters are patterns too, which is why `|&x|` and `|&&x|` appear in iterator chains ([Iterators](/learn/iterators/) explains the references being taken off).
+
+For a part that isn't `Copy`, a `&` pattern can't work, because it would move the part out of a borrowed value:
 
 <Snippet file="amp-move.fail.rs" />
 
@@ -186,7 +196,11 @@ Java 21's record patterns nest and combine with a `when` guard in a `switch`, th
 
 <ForLang only="kotlin">
 
-By default (Kotlin 2.4) a destructuring declaration goes by position, through `component1()`, `component2()`, so `val (y, x) = Point(1, 2)` gives `y = 1`. Kotlin is moving to names: the opt-in option `-Xname-based-destructuring` changes the meaning, and its `name-mismatch` mode already warns that `val (y, x)` will change ([Kotlin blog](https://blog.jetbrains.com/kotlin/2026/05/the-road-to-name-based-destructuring/), [docs](https://kotlinlang.org/docs/destructuring-declarations.html)). Rust's `let Point { y, x } = p;` binds by name. A destructuring declaration leaves its source whole, where matching by value in Rust moves the parts that are not `Copy`:
+By default (Kotlin 2.4) a destructuring declaration goes by position, through `component1()`, `component2()`, so `val (y, x) = Point(1, 2)` gives `y = 1`. Rust's `let Point { y, x } = p;` binds by name.
+
+Kotlin is moving to names: the opt-in option `-Xname-based-destructuring` changes the meaning, and its `name-mismatch` mode already warns that `val (y, x)` will change ([Kotlin blog](https://blog.jetbrains.com/kotlin/2026/05/the-road-to-name-based-destructuring/), [docs](https://kotlinlang.org/docs/destructuring-declarations.html)).
+
+One more difference: a destructuring declaration leaves its source whole, where matching by value in Rust moves the parts that are not `Copy`:
 
 <Snippet file="position.kt" />
 
@@ -213,7 +227,11 @@ C# patterns include positional, property, relational and list forms, combined wi
 | `def f(p): x, y = p` | `function f({ x, y }: Point)` | `fn f(Point { x, y }: &Point)` |
 | `x = d.get("x", 0)` (a dict) | `const { x = 0 } = p;` | no default in a pattern: call `unwrap_or` on an `Option` |
 
-Unpacking in Python and TypeScript never consumes anything: it gives the same objects second names, and `pair` stays whole. In Rust, matching by value moves each part that is not `Copy` into its name (the E0382 above). Python raises `ValueError` when the count is wrong, and TypeScript fills in `undefined` for an array and for an optional property. Rust checks an array's length when the program is built (E0527 above), and a slice pattern can fail, so it needs `if let` or `let ... else`. A struct pattern must name every field or end in `..`, and `..` cannot name the rest, so there is no `{ x, ...rest }`.
+Unpacking in Python and TypeScript never consumes anything: it gives the same objects second names, and `pair` stays whole. In Rust, matching by value moves each part that isn't `Copy` into its name (the E0382 above).
+
+Wrong counts differ too. Python raises `ValueError`, and TypeScript fills in `undefined` for an array and for an optional property. Rust checks an array's length when the program is built (E0527 above), and a slice pattern can fail, so it needs `if let` or `let ... else`.
+
+A struct pattern must name every field or end in `..`, and `..` can't name the rest, so there's no `{ x, ...rest }`.
 
 <Snippet file="object-rest.fail.rs" />
 
@@ -293,7 +311,9 @@ A pattern by value and a pattern through a reference build different things. The
 
 ## Two rules that live elsewhere
 
-When a value that nothing holds is dropped, and why `let _ = lock.lock()` is refused, are in [Ownership](/learn/ownership/#scopes-drop-order-and-let-_). Some pattern rules depend on the edition set in `Cargo.toml`: a let chain (`if let Some(n) = v && n > 5`) needs edition 2024 ([If / else](/learn/if-else/#let-chains) runs it under both), and the [Edition Guide](https://doc.rust-lang.org/edition-guide/rust-2024/match-ergonomics.html) lists where edition 2024 reserves `ref`, `mut` and `&` under a default binding mode.
+When a value that nothing holds is dropped, and why `let _ = lock.lock()` is refused, are in [Ownership](/learn/ownership/#scopes-drop-order-and-let-_).
+
+Some pattern rules depend on the edition set in `Cargo.toml`. A let chain (`if let Some(n) = v && n > 5`) needs edition 2024 ([If / else](/learn/if-else/#let-chains) runs it under both), and the [Edition Guide](https://doc.rust-lang.org/edition-guide/rust-2024/match-ergonomics.html) lists where edition 2024 reserves `ref`, `mut` and `&` under a default binding mode.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

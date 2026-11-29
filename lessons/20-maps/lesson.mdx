@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-A **map** stores values under keys, so you can find a value by its key instead of by position. Rust's everyday map is `HashMap<K, V>`: `K` is the type of the keys and `V` the type of the values. It lives in `std::collections`, so you import it with `use std::collections::HashMap;`. A hash map turns each key into a number (its **hash**) and uses that number to decide where to store the pair, so a lookup does not have to scan every pair. Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1.
+You know maps. Rust's will mostly feel familiar, with a few twists: there's no `m[k] = v`, a missing key gives you an `Option` instead of a zero or a null, and the loop order can change from one run to the next. Then there's `entry`, the one part worth learning properly, because it turns counting and grouping into one line each.
+
+Rust's everyday map is `HashMap<K, V>`: `K` is the type of the keys and `V` the type of the values. It lives in `std::collections`, so you import it with `use std::collections::HashMap;`. A hash map turns each key into a number (its **hash**) and uses that number to decide where to store the pair, so a lookup doesn't have to scan every pair. (Outputs on this page come from Linux on 64-bit ARM with Rust 1.99.1.)
 
 ## Creating, reading, changing
 
@@ -18,7 +20,9 @@ A **map** stores values under keys, so you can find a value by its key instead o
 
 `HashMap::from([(k, v), …])` builds a map from an array of pairs, and `collect()` can build one from any iterator of pairs ([Iterators](/learn/iterators/)).
 
-The methods take the key by reference because they only need to look at it. A map with `String` keys can be searched with a `&str`: `stock.get("apple")` needs no `String` to be built first. `get` gives you a reference into the map. `.copied()` turns it into a plain number (for a `String` value, use `.cloned()` or keep the reference). The [Option lesson](/learn/option/) covers the rest of what you can do with the result.
+The methods take the key by reference because they only need to look at it. A map with `String` keys can be searched with a `&str`: `stock.get("apple")` needs no `String` to be built first.
+
+`get` gives you a reference into the map. `.copied()` turns it into a plain number (for a `String` value, use `.cloned()` or keep the reference). The [Option lesson](/learn/option/) covers the rest of what you can do with the result.
 
 `m[&k]` is the short form of "get, and stop the program if it is missing":
 
@@ -50,7 +54,9 @@ A good default: `String` keys for a map that is stored in a struct or returned f
 
 ## Looping
 
-`for (key, value) in &map` visits every pair, giving a reference to each. `&mut map` makes the values changeable. The keys stay read-only, because changing a key would change its hash and the map could no longer find it (the docs call that a logic error). `keys()`, `values()` and `values_mut()` give just one side. They return **iterators**, a way of handing out items one at a time ([Iterators](/learn/iterators/)). `collect()` gathers an iterator's items into whatever collection you ask for; here it is a `Vec`, which `iterate.rs` then sorts.
+`for (key, value) in &map` visits every pair, giving a reference to each. `&mut map` makes the values changeable. The keys stay read-only, because changing a key would change its hash and the map could no longer find it (the docs call that a logic error).
+
+`keys()`, `values()` and `values_mut()` give just one side. They return **iterators**, a way of handing out items one at a time ([Iterators](/learn/iterators/)). `collect()` gathers an iterator's items into whatever collection you ask for; here it's a `Vec`, which `iterate.rs` then sorts.
 
 <Snippet file="iterate.rs" />
 
@@ -66,11 +72,15 @@ The docs say a `HashMap` visits its pairs in "arbitrary order". This program bui
 
 <Snippet file="order.rs" />
 
-Each map loops in one order, here the same one every time you ask, but a second map with the same pairs can differ, and so can the next run. The docs do not promise either. They say the default hashing is chosen to resist HashDoS attacks (someone who picks your keys so that they all collide and slow the map down) and that it is **randomly seeded**; the seed is why. If the order matters, sort the keys, as `iterate.rs` did, or use a `BTreeMap` (below).
+Each map loops in one order, here the same one every time you ask, but a second map with the same pairs can differ, and so can the next run. The docs don't promise either.
+
+Why? The docs say the default hashing is chosen to resist HashDoS attacks (someone who picks your keys so that they all collide and slow the map down), and that it's **randomly seeded**. The seed is why. If the order matters, sort the keys, as `iterate.rs` did, or use a `BTreeMap` (below).
 
 ## The `entry` API: look up once, then decide
 
-A very common job for a map is counting: "if the key is there, add one, otherwise start at one". With `get` and `insert` that is two lookups and an `if`. `map.entry(key)` looks the key up once and gives back an `Entry`: that key's slot, either occupied or vacant. A method on the `Entry` says what to do. The first three hand back a `&mut V`, a mutable reference to the value in the slot, which you change with `*` (`*count += 1` changes the number, not the reference). `and_modify` hands the entry back, so you can chain another method after it:
+A very common job for a map is counting: "if the key is there, add one, otherwise start at one". With `get` and `insert` that's two lookups and an `if`.
+
+`map.entry(key)` looks the key up once and gives back an `Entry`: that key's slot, either occupied or vacant. A method on the `Entry` says what to do. The first three hand back a `&mut V`, a mutable reference to the value in the slot, which you change with `*` (`*count += 1` changes the number, not the reference). `and_modify` hands the entry back, so you can chain another method after it:
 
 | Method | Key missing | Key present |
 |---|---|---|
@@ -107,7 +117,9 @@ Because a reference into the map blocks every change to the map:
 
 <Snippet file="hold-and-insert.fail.rs" />
 
-That is E0502, the rule from [mutable borrows](/learn/mutable-borrows/): `apples` is a reference into the map's storage, and `insert` may have to grow that storage and move every pair to a new place. Copy the number out first (`.copied()`) and the borrow ends. The program below prints each time the capacity changes while pairs are inserted, and shows `with_capacity`, which reserves room up front:
+That's E0502, the rule from [mutable borrows](/learn/mutable-borrows/): `apples` is a reference into the map's storage, and `insert` may have to grow that storage and move every pair to a new place. Copy the number out first (`.copied()`) and the borrow ends.
+
+The program below prints each time the capacity changes while pairs are inserted, and shows `with_capacity`, which reserves room up front:
 
 <Snippet file="capacity.rs" />
 
@@ -447,11 +459,15 @@ One stored pair is 32 bytes on this machine, but sizes are not promises.
 
 ## Where the randomness comes from
 
-`HashMap` has a third type parameter, the **hasher**: the code that turns a key into a number. Rust splits what C++ keeps in one `std::hash`: the key's `Hash` says which fields to feed in, and the map's hasher says how to mix them. The default hasher is `RandomState`. Its docs say a particular `RandomState` "will create the same instances of `Hasher`", but two different ones "are unlikely to produce the same result for the same values". This program hashes with two of them:
+`HashMap` has a third type parameter, the **hasher**: the code that turns a key into a number. Rust splits what C++ keeps in one `std::hash`: the key's `Hash` says which fields to feed in, and the map's hasher says how to mix them.
+
+The default hasher is `RandomState`. Its docs say a particular `RandomState` "will create the same instances of `Hasher`", but two different ones "are unlikely to produce the same result for the same values". This program hashes with two of them:
 
 <Snippet file="hasher.rs" />
 
-Different seeds give different hashes, so the pairs land in different places and loop in a different order. The docs say the default algorithm is currently SipHash 1-3 "though this is subject to change", and that other hashers beat it for small keys such as integers but "will typically not protect against attacks such as HashDoS". You can swap the hasher in when you have measured a need, with [`HashMap::with_hasher`](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.with_hasher) and the [`BuildHasher`](https://doc.rust-lang.org/std/hash/trait.BuildHasher.html) trait. Most programs never do.
+Different seeds give different hashes, so the pairs land in different places and loop in a different order.
+
+The docs say the default algorithm is currently SipHash 1-3 "though this is subject to change", and that other hashers beat it for small keys such as integers but "will typically not protect against attacks such as HashDoS". You can swap the hasher in when you've measured a need, with [`HashMap::with_hasher`](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.with_hasher) and the [`BuildHasher`](https://doc.rust-lang.org/std/hash/trait.BuildHasher.html) trait. Most programs never do.
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

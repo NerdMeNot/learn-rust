@@ -1,5 +1,7 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
+You add a new case to a type. Somewhere far away, a `switch` doesn't know about it, and nothing complains until a user hits it. Rust enums make the compiler find every one of those places for you. And each case can carry its own data, which turns out to change how you model almost everything.
+
 ## An enum is one of a fixed list
 
 An `enum` (short for enumeration) is a type whose value is exactly one of a list of names, called **variants**. You write the list once. The compiler then knows every value the type can hold, which is what lets it check your code.
@@ -24,7 +26,7 @@ There are three shapes of variant, and one enum can mix them:
 | Tuple-like | `Paint(u8, u8, u8)` | position: `Command::Paint(r, g, b)` |
 | Struct-like | `Move { x: i32, y: i32 }` | name: `Command::Move { x, y }` |
 
-A value is exactly one variant at a time. A `Command` is never a `Say` and a `Move` together, and you cannot read `x` from a `Say`. `match` is how you ask which one you have, and it hands you the data in the same step.
+A value is exactly one variant at a time. A `Command` is never a `Say` and a `Move` together, and you can't read `x` from a `Say`. `match` is how you ask which one you have, and it hands you the data in the same step.
 
 ### A variant is not a type
 
@@ -80,7 +82,9 @@ Leave a variant out and the program does not compile:
 
 <Snippet file="missing-variant.fail.rs" />
 
-The error is E0004. It names the missing case, points at the variant, and suggests an arm. When you add a variant to an enum later, every `match` that forgot it fails the same way. The compiler gives you a to-do list of places to update.
+The error is E0004. It names the missing case, points at the variant, and suggests an arm.
+
+This is the payoff. When you add a variant to an enum later, every `match` that forgot it fails the same way, so the compiler hands you a to-do list of places to update.
 
 Patterns can look inside variants:
 
@@ -104,7 +108,7 @@ Matching a value you only borrow, and trying to take something out of it, is the
 
 ### The `_` arm turns the check off
 
-`_` matches anything left over. That is handy, but it also matches variants you add next month:
+`_` matches anything left over. That's handy, but it also matches variants you add next month:
 
 <Snippet file="wildcard-hides.rs" />
 
@@ -170,14 +174,15 @@ Many programs track a thing that moves through stages: a job, an order, a connec
 
 <Snippet file="job-record.rs" />
 
-Nothing stops "running and done" or a `percent` of 250 on a job that failed. Every function that reads the struct has to guard against nonsense. An enum lists only the states that exist, and each state holds only its own data:
+Nothing stops "running and done", or a `percent` of 250 on a job that failed. Every function that reads the struct has to guard against nonsense. An enum lists only the states that exist, and each state holds only its own data:
 
 <Snippet file="state-machine.rs" />
 
 - A `Waiting` job has no `percent`, because the field does not exist in that variant. A `Failed` job has its reason and nothing else. (A `percent` above 100 is still possible. A smaller type or a checked constructor would fix that.)
 - Add a `Cancelled` variant later, and every `match` on `Job` fails to compile until it says what `Cancelled` means.
 - `next` takes `self` **by value**: it consumes the old state and returns the new one, so nobody keeps using a stale state ([Ownership](/learn/ownership/)). It is the `(state, event) -> state` shape of a reducer.
-- Matching on the pair `(self, event)` makes the legal moves a table, one arm per row. The last arm ignores any other move: the first `Progress(50)` in the output, on a job that has not started, changed nothing. So the *states* cannot be wrong, but the *moves* are checked only by that arm. A later lesson shows returning a `Result` instead.
+- Matching on the pair `(self, event)` makes the legal moves a table, one arm per row. The last arm ignores any other move: the first `Progress(50)` in the output, on a job that hasn't started, changed nothing.
+- So the *states* can't be wrong, but the *moves* are checked only by that last arm. A later lesson shows returning a `Result` instead.
 
 This is called "making illegal states unrepresentable".
 
@@ -187,7 +192,7 @@ An enum whose variants hold no data is called C-like. Each variant has a number 
 
 <Snippet file="c-like.rs" />
 
-`Thu` follows `Wed = 10`, so it is 11. The reverse does not exist. Even 10, which is a real `Level`, cannot be cast, because Rust does not check numbers at run time:
+`Thu` follows `Wed = 10`, so it's 11. The reverse doesn't exist. Even 10, which is a real `Level`, can't be cast, because Rust doesn't check numbers at run time:
 
 <Snippet file="int-to-enum.fail.rs" />
 
@@ -348,7 +353,9 @@ A variable of an enum type has room for the biggest variant's data and, usually,
 
 <Snippet file="layout.rs" />
 
-On this machine `Shape` is 24 bytes: a circle needs one `f64` (8 bytes), a rectangle two (16), and the tag is padded out to 8 so the `f64`s start at multiples of 8. `Plain`, with three variants and no data, is a single byte: only the tag. These are rustc's choices, because the [Reference](https://doc.rust-lang.org/reference/type-layout.html) leaves the default layout open. For a picture we ask for a fixed layout with `#[repr(u8)]`: a one-byte tag first, then the variant's fields. We can read the bytes:
+On this machine `Shape` is 24 bytes: a circle needs one `f64` (8 bytes), a rectangle two (16), and the tag is padded out to 8 so the `f64`s start at multiples of 8. `Plain`, with three variants and no data, is a single byte: only the tag.
+
+These are rustc's choices, because the [Reference](https://doc.rust-lang.org/reference/type-layout.html) leaves the default layout open. To draw a picture, we ask for a fixed layout with `#[repr(u8)]`: a one-byte tag first, then the variant's fields. Then we can read the bytes:
 
 <Snippet file="peek-tag.rs" />
 
@@ -363,7 +370,9 @@ On this machine `Shape` is 24 bytes: a circle needs one `f64` (8 bytes), a recta
   caption="Both values are 24 bytes on this machine. The tag is at byte 0 and the first f64 at byte 8. The last 8 bytes are used only by Rect. Which bytes are padding is promised only for `repr(u8)`, not for a plain `enum`."
 />
 
-`Command` holds a `String`, which is 24 bytes on its own, and `Command` is also 24 bytes on this machine. A `String` has no padding, so here the tag must live inside the `String`'s own bytes, in values a real `String` never has. That works only because the other variants (three `u8`s) fit in the remaining bytes. `Big`, with three `u64`s, is 32. Nothing in the language promises either result: the only sizes the standard library guarantees are the `Option` cases below.
+Now a puzzle. `Command` holds a `String`, which is 24 bytes on its own, and `Command` is also 24 bytes on this machine. Where did the tag go? A `String` has no padding, so here the tag must live inside the `String`'s own bytes, in values a real `String` never has. That works only because the other variants (three `u8`s) fit in the remaining bytes.
+
+`Big`, with three `u64`s, is 32. Nothing in the language promises either result: the only sizes the standard library guarantees are the `Option` cases below.
 
 <ForLang only="java kotlin csharp python typescript">
 
@@ -411,7 +420,9 @@ A `u32` has no spare value to mean "none", so `Option<u32>` is 8 bytes. A refere
   caption="`Option<&u8>` is 8 bytes, the same as `&u8`. There is no separate tag. The program above printed it: `None` reads as 0 and `Some` as non-zero."
 />
 
-The standard library [guarantees](https://doc.rust-lang.org/std/option/index.html#representation) this for `Option` of `Box<T>`, `&T`, `&mut T` (with `T` of known size), function pointers and the `NonZero` number types. Other types, such as `bool` and `String`, have niches too, as the output shows, but only the types in the docs are promised. `Option<&T>` is the safe replacement for a pointer that might be null, and it is the same size as the pointer.
+So `Option<&T>` is the safe replacement for a pointer that might be null, and it's the same size as the pointer.
+
+The standard library [guarantees](https://doc.rust-lang.org/std/option/index.html#representation) this for `Option` of `Box<T>`, `&T`, `&mut T` (with `T` of known size), function pointers and the `NonZero` number types. Other types, such as `bool` and `String`, have niches too, as the output shows, but only the types in the docs are promised.
 
 <ForLang only="java kotlin">
 
@@ -425,7 +436,9 @@ A tree is an enum that contains itself: an expression is a number, or two expres
 
 <Snippet file="recursive.fail.rs" />
 
-The fix is `Box<Expr>`. A `Box` is a pointer to a value on the heap (the pool of memory from [Stack and heap](/learn/stack-heap/)). The pointer has a fixed size, whatever it points at, so `Expr` has a size again. Boxes get a full lesson in [Smart pointers](/learn/smart-pointers/#boxt-one-owner-on-the-heap). For now you only need `Box::new(value)` to make one. A `&Box<Expr>` can be passed where a `&Expr` is expected, which is why `eval(a)` works below.
+The fix is `Box<Expr>`. A `Box` is a pointer to a value on the heap (the pool of memory from [Stack and heap](/learn/stack-heap/)). The pointer has a fixed size, whatever it points at, so `Expr` has a size again.
+
+Boxes get a full lesson in [Smart pointers](/learn/smart-pointers/#boxt-one-owner-on-the-heap). For now you only need `Box::new(value)` to make one. A `&Box<Expr>` can be passed where a `&Expr` is expected, which is why `eval(a)` works below.
 
 <Snippet file="recursive.rs" />
 
@@ -453,7 +466,9 @@ For data, Go's usual answer is a method on the interface. The compiler then chec
 
 <Snippet file="interface-method.fail.go" />
 
-The trade-off is open versus closed. With methods, a new shape is cheap, but a new operation touches every type. With an enum it is the other way round: a new operation is one new `match`, and a new variant makes the compiler list every `match` to update. Pick the enum when you control the whole list of cases and want that check. A type switch on an interface has neither benefit, as the gotcha at the top showed (an unexported method can close the interface to your package, but the switch is still unchecked).
+The trade-off is open versus closed. With methods, a new shape is cheap, but a new operation touches every type. With an enum it's the other way round: a new operation is one new `match`, and a new variant makes the compiler list every `match` to update. Pick the enum when you control the whole list of cases and want that check.
+
+A type switch on an interface has neither benefit, as the gotcha at the top showed. (An unexported method can close the interface to your package, but the switch is still unchecked.)
 
 </ForLang>
 
