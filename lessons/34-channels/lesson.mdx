@@ -1,10 +1,14 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs on this page come from Linux on 64-bit ARM (the VM had 8 cores) with Rust 1.99.1, built in debug mode. Every program here prints the same thing on every run: it joins its threads, then sorts or counts before it prints. The Rust tables are asserted by programs the site runs. Threads here are OS threads, not goroutines or virtual threads, and `recv` blocks one. [Threads](/learn/threads/) introduced `spawn` and `join`; [Shared state](/learn/shared-state/) covers `Arc` and `Mutex`.
+A channel lets threads hand values to each other instead of sharing them. Once a value is sent, the sender can't touch it, so there's nothing to lock. This page covers the queue itself, the one rule that decides when a receiving loop ends (and the hang you get when you break it), bounded channels, and a worker pool with a trap the Rust Book also warns about.
+
+Threads here are OS threads, not goroutines or virtual threads, and `recv` blocks one. [Threads](/learn/threads/) introduced `spawn` and `join`; [Shared state](/learn/shared-state/) covers `Arc` and `Mutex`. Outputs are from Linux on 64-bit ARM (8 cores), Rust 1.99.1, debug build. Every program joins its threads, then sorts or counts before printing, so it prints the same every run; the Rust tables are asserted by programs the site runs.
 
 ## A channel is a queue with two ends
 
-`mpsc::channel()` returns a pair: a `Sender` (`tx`) that puts values in, and a `Receiver` (`rx`) that takes them out, first in, first out. `mpsc` stands for "multiple producer, single consumer": you can clone the sender, never the receiver, so **one** thread receives. Go channels, Java queues and C# channels accept several consumers; `mpsc` does not, and the [pool](#a-pool-of-workers) shows what that costs.
+`mpsc::channel()` returns a pair: a `Sender` (`tx`) that puts values in, and a `Receiver` (`rx`) that takes them out, first in, first out.
+
+`mpsc` stands for "multiple producer, single consumer". You can clone the sender, never the receiver, so **one** thread receives. Go channels, Java queues and C# channels accept several consumers; `mpsc` doesn't, and the [pool](#a-pool-of-workers) shows what that costs.
 
 <Snippet file="basics.rs" />
 
@@ -12,7 +16,7 @@ Outputs on this page come from Linux on 64-bit ARM (the VM had 8 cores) with Rus
 
 ## Sending moves the value
 
-`send(value)` takes `value` by value, so the sender no longer owns it ([the gotcha](#gotcha) is that error, with a `Vec`). A `Copy` integer is copied, so the variable stays usable. A `Vec` moves, and what moves is its three words; the numbers stay where they were:
+`send(value)` takes `value` by value, so the sender no longer owns it ([the gotcha](#gotcha) is that error, with a `Vec`). A `Copy` integer is copied, so the variable stays usable. A `Vec` moves, but what moves is only its three words; the numbers stay where they were:
 
 <Snippet file="travel.rs" />
 
@@ -28,7 +32,7 @@ Outputs on this page come from Linux on 64-bit ARM (the VM had 8 cores) with Rus
   caption="Between the send and the recv, the channel holds the three words of the Vec. The program printed same heap buffer after the trip: true. Where the channel keeps its queue is an implementation detail; this picture claims only what travel.rs printed."
 />
 
-While a value is in flight one thread owns it, so it needs no lock. It must be `Send`, "allowed to move to another thread" ([Send and Sync](/learn/send-sync/)). An `Rc` is not, and the error comes from `thread::spawn`, because the closure holds the `Receiver`:
+While a value is in flight one thread owns it, so it needs no lock. It does have to be `Send`, "allowed to move to another thread" ([Send and Sync](/learn/send-sync/)). An `Rc` isn't. The error comes from `thread::spawn`, because the closure holds the `Receiver`:
 
 <Snippet file="send-rc.fail.rs" />
 
@@ -44,11 +48,15 @@ One sender's messages arrive in the order it sent them (the assertion checks it)
 
 ## When does `for msg in rx` end?
 
-When the queue is empty and **every** sender has been dropped. The classic mistake is a main thread that keeps its own `tx` while it loops on `rx`: the workers finish, one sender is still alive, and the loop waits for a message that cannot come. No error is reported; the loop prints what arrived and then stops making progress. The `mpsc` docs say the program "will not complete" without the `drop`. A hang cannot be shown here, so this is the state just before it, measured with calls that give up:
+When the queue is empty and **every** sender has been dropped.
+
+The classic mistake is a main thread that keeps its own `tx` while it loops on `rx`. The workers finish, one sender is still alive, and the loop waits for a message that can't come. Nothing reports an error: the loop prints what arrived and then sits there. The `mpsc` docs say the program "will not complete" without the `drop`.
+
+A hang can't be shown on a page, so this is the state just before it, measured with calls that give up:
 
 <Snippet file="loop-ends.rs" />
 
-`Empty` means "nothing now, but a sender exists", `Disconnected` "nothing, ever", and `Timeout` is `recv_timeout` giving up. All the ways to receive:
+`Empty` means "nothing now, but a sender exists", `Disconnected` means "nothing, ever", and `Timeout` is `recv_timeout` giving up. Here are all the ways to receive:
 
 | Call | Queue has a message | Empty, a sender exists | Empty, every sender dropped |
 |---|---|---|---|
@@ -66,7 +74,9 @@ Dropping the receiver makes `send` fail, and the value comes back in the error:
 
 <Snippet file="send-error.rs" />
 
-Examples write `.unwrap()` after a send to mean "crash if nobody is listening"; a producer usually does better to treat the error as "stop" (the third exercise). A thread that panics drops what it owned, its senders included, and so does a function that returns early:
+Examples write `.unwrap()` after a send to mean "crash if nobody is listening". A producer usually does better to treat the error as "stop" (the third exercise).
+
+You don't need to drop a sender by hand for it to go away. A thread that panics drops what it owned, its senders included, and so does a function that returns early:
 
 <Snippet file="panicked-sender.rs" />
 
@@ -80,7 +90,7 @@ Examples write `.unwrap()` after a send to mean "crash if nobody is listening"; 
 
 ## Bounded channels and back-pressure
 
-The docs call `channel()` "infinitely buffered": a producer faster than its consumer makes the queue grow without a limit. `sync_channel(n)` holds at most `n` messages: `send` waits while it is full, and `try_send` returns `Full(value)` instead of waiting. With `0` it is a rendezvous: each send completes only when a receiver takes the value.
+The docs call `channel()` "infinitely buffered": a producer faster than its consumer makes the queue grow without a limit. `sync_channel(n)` holds at most `n` messages. `send` waits while it's full, and `try_send` returns `Full(value)` instead of waiting. With `0` it's a rendezvous: each send completes only when a receiver takes the value.
 
 <Snippet file="bounded.rs" />
 
@@ -92,12 +102,14 @@ That limit is **back-pressure**: the producer is held to the consumer's pace. Th
 
 ## More than numbers
 
-A message is any `Send` value. A channel can even carry an `Arc<Mutex<..>>`, and then both threads share memory again, with the lock visible in the type; [Shared state](/learn/shared-state/) says when a lock is the simpler tool. Channels are a design tool:
+A message is any `Send` value, and that makes channels a design tool, not only a pipe for numbers:
 
 - an **enum** for several kinds of message, which also merges several sources into one receiver: one `tx` clone per source, the variant says who sent it;
 - a **`Sender` inside a request**, so the other thread knows where to reply;
 - a **`Result`**, so an error crosses to another thread as data;
 - a **boxed closure**, `Box<dyn FnOnce() + Send>`, for "run this" ([Closures](/learn/closures/), [Trait objects](/learn/trait-objects/)).
+
+A channel can even carry an `Arc<Mutex<..>>`, and then both threads share memory again, with the lock visible in the type ([Shared state](/learn/shared-state/) says when a lock is the simpler tool).
 
 Here one thread owns a `HashMap`, so no lock exists; other code asks it by message:
 
@@ -105,15 +117,15 @@ Here one thread owns a `HashMap`, so no lock exists; other code asks it by messa
 
 ## A pool of workers
 
-This is fan-out, with a cost. A `Receiver` cannot be cloned, so workers share one behind `Arc<Mutex<..>>` and take the lock only to receive the next job. Idle workers wait on the lock, not on the queue; a Java `ThreadPoolExecutor` or N Go goroutines on one channel need nothing like it. (`crossbeam-channel` has cloneable receivers; not run here.) Dropping `job_tx` ends the workers:
+This is fan-out, and it has a cost. A `Receiver` can't be cloned, so workers share one behind `Arc<Mutex<..>>` and take the lock only to receive the next job. Idle workers wait on the lock, not on the queue. A Java `ThreadPoolExecutor` or N Go goroutines on one channel need nothing like it. (`crossbeam-channel` has cloneable receivers; not run here.) Dropping `job_tx` ends the workers:
 
 <Snippet file="pool.rs" />
 
-The lock must be released before the job runs. In `let job = rx.lock().unwrap().recv();` the guard is a temporary and ends at the semicolon. In `while let Ok(job) = rx.lock().unwrap().recv() { .. }` it lives through the loop body, so no other worker can take a job while this one is busy (`try_lock` returns `Ok` only if the lock is free):
+Here's the trap. The lock must be released before the job runs. In `let job = rx.lock().unwrap().recv();` the guard is a temporary and ends at the semicolon. In `while let Ok(job) = rx.lock().unwrap().recv() { .. }` it lives through the loop body, so no other worker can take a job while this one is busy (`try_lock` returns `Ok` only if the lock is free):
 
 <Snippet file="guard-held.rs" />
 
-That compiles and gives correct answers, but the pool runs one job at a time ([the Rust Book](https://doc.rust-lang.org/book/ch21-02-multithreaded.html) shows the same trap). The second exercise catches it.
+That compiles and gives correct answers, but your pool runs one job at a time ([the Rust Book](https://doc.rust-lang.org/book/ch21-02-multithreaded.html) shows the same trap). The second exercise catches it.
 
 ## Translating from what you know
 
@@ -139,7 +151,9 @@ After `close`, a receive drains what is queued and then yields a zero value with
 
 <Snippet file="closed.go" />
 
-When the receiver leaves, a Go sender blocks for ever and nothing reports it; you stop it with a `done` channel or a `context`. In Rust `send` returns `Err`, which the hang-up exercise below turns into a stop, as `ctx.Done()` does. Dropping the last `Sender` ends every loop sharing one `Receiver`, much as `close(quit)` wakes every Go receiver; stopping a loop that is busy with something else needs an `AtomicBool` or a channel per worker.
+When the receiver leaves, a Go sender blocks for ever and nothing reports it; you stop it with a `done` channel or a `context`. In Rust `send` returns `Err`, which the hang-up exercise below turns into a stop, as `ctx.Done()` does.
+
+Dropping the last `Sender` ends every loop sharing one `Receiver`, much as `close(quit)` wakes every Go receiver. Stopping a loop that's busy with something else needs an `AtomicBool` or a channel per worker.
 
 <Snippet file="abandoned.go" />
 
@@ -155,7 +169,9 @@ While any other goroutine can still run, it reports nothing. Here a sleeping gor
 </ForLang>
 
 <ForLang only="java kotlin csharp">
-Java's `BlockingQueue` family and C#'s `Channel<T>` and `BlockingCollection<T>` have the same three shapes: unbounded, bounded, hand-off. They take several consumers on one queue, which `mpsc` does not (three consumers took every item exactly once between them; a `ThreadPoolExecutor` is threads taking from a `LinkedBlockingQueue`). The Java queues have no close, hence the `"DONE"` marker in the Java and Kotlin programs at the top; C# has `Complete()` and `CompleteAdding()`. Kotlin's coroutine `Channel` has a close, and its own section is below.
+Java's `BlockingQueue` family and C#'s `Channel<T>` and `BlockingCollection<T>` have the same three shapes: unbounded, bounded, hand-off.
+
+The big difference: they take several consumers on one queue, which `mpsc` doesn't (three consumers took every item exactly once between them; a `ThreadPoolExecutor` is threads taking from a `LinkedBlockingQueue`). The Java queues have no close, hence the `"DONE"` marker in the Java and Kotlin programs at the top; C# has `Complete()` and `CompleteAdding()`. Kotlin's coroutine `Channel` has a close, and its own section is below.
 
 | In Java / C# | In Rust |
 |---|---|
@@ -181,11 +197,15 @@ Kotlin's coroutine `Channel` comes from `kotlinx.coroutines`. `Channel()` is a r
 
 <Snippet file="rendezvous.kt" />
 
-A positive capacity is `sync_channel(n)`, `trySend` is `try_send`, and the sender's `close()` lets queued items be read, then ends the `for` loop. The receiver's `cancel()` is dropping the `Receiver`: a later `trySend` reports closed, but `send` throws `CancellationException`, not the `ClosedSendChannelException` that `close()` gave. `Channel.UNLIMITED` is `channel()`.
+A positive capacity is `sync_channel(n)`, `trySend` is `try_send`, and `Channel.UNLIMITED` is `channel()`. The sender's `close()` lets queued items be read, then ends the `for` loop.
+
+The receiver's `cancel()` is dropping the `Receiver`. Watch the exception: a later `trySend` reports closed, but `send` throws `CancellationException`, not the `ClosedSendChannelException` that `close()` gave.
 
 <Snippet file="buffered.kt" />
 
-Kotlin's `send` and `receive` suspend the coroutine; Rust's `recv`, and `send` on a bounded channel, block the thread. A `Channel` may have several receivers, like the Java queues, where a Rust `Receiver` cannot be shared: each item went to one of the two below. It closes only when something calls `close()`: there is no drop-the-last-sender rule, so `close()` takes the place of the `"DONE"` marker. Kotlin can also use the Java queues, as its program at the top does.
+Kotlin's `send` and `receive` suspend the coroutine; Rust's `recv`, and `send` on a bounded channel, block the thread.
+
+A `Channel` may have several receivers, like the Java queues, where a Rust `Receiver` can't be shared: each item went to one of the two below. It closes only when something calls `close()`. There's no drop-the-last-sender rule, so `close()` takes the place of the `"DONE"` marker. Kotlin can also use the Java queues, as its program at the top does.
 
 <Snippet file="fanout.kt" />
 </ForLang>
@@ -247,7 +267,9 @@ A `MessagePort` is one two-way endpoint with no sender count, so nothing ends a 
 </ForLang>
 
 <ForLang only="c cpp">
-Neither ISO C nor ISO C++ has a channel in its standard library. People use a library queue (TBB's `concurrent_bounded_queue`, Boost.Thread's `sync_queue`, folly's `MPMCQueue`; none run here); the lesson's first program shows the semantics with a mutex and condition variable. In C++ the compiler lets you use a variable after `std::move` (the gotcha shows the result); a linter such as clang-tidy's `bugprone-use-after-move` catches many cases (not run here).
+Neither ISO C nor ISO C++ has a channel in its standard library. People use a library queue (TBB's `concurrent_bounded_queue`, Boost.Thread's `sync_queue`, folly's `MPMCQueue`; none run here). The lesson's first program shows the semantics with a mutex and condition variable.
+
+In C++ the compiler lets you use a variable after `std::move` (the gotcha shows the result). A linter such as clang-tidy's `bugprone-use-after-move` catches many cases (not run here).
 
 | In the C++ program | In Rust |
 |---|---|
@@ -308,7 +330,9 @@ Write `parallel_map`: run `f` on every item, each on its own thread, and return 
 </Exercise>
 
 <Exercise name="worker-pool" title="A pool of boxed jobs">
-Finish `Pool`: `new` starts workers that share one `Receiver`, `run` sends a boxed closure, and `finish` lets the queued jobs run and joins the workers. `jobs` is an `Option` so that `finish` can take the `Sender` out and drop it while the workers still run. Two jobs wait for each other at a `Barrier` (`Barrier::new(2)`: the first `wait()` sleeps until a second arrives), so they finish only if two workers are inside a job at once; a worker that keeps the lock while it runs a job is caught, as are a thread per job and a `finish` that does not join. `finish` drains the queue and cannot abort it: Go would cancel with a `ctx`; here you would add a shared `AtomicBool` that workers check (not part of this exercise).
+Finish `Pool`: `new` starts workers that share one `Receiver`, `run` sends a boxed closure, and `finish` lets the queued jobs run and joins the workers. `jobs` is an `Option` so that `finish` can take the `Sender` out and drop it while the workers still run.
+
+Two jobs wait for each other at a `Barrier` (`Barrier::new(2)`: the first `wait()` sleeps until a second arrives), so they finish only if two workers are inside a job at once. The checks catch a worker that keeps the lock while it runs a job, a thread per job, and a `finish` that doesn't join. `finish` drains the queue and can't abort it: Go would cancel with a `ctx`; here you'd add a shared `AtomicBool` that workers check (not part of this exercise).
 </Exercise>
 
 <Exercise name="hang-up" title="Stop when nobody is listening">

@@ -1,8 +1,10 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Most of these idioms are not language features: each is ordinary structs, enums, traits and `Drop`, arranged in a shape that Rust code tends to share, usually to move a rule out of your head and into the compiler. The rest (`let ... else`, `matches!`, `impl Trait`) are small features that shorten them. This page names the shapes and says what each costs. Outputs come from Linux on 64-bit ARM with Rust 1.99.1, a debug build.
+The best Rust idioms take a rule you'd otherwise keep in your head ("this number is a port", "don't send before connecting", "always close it") and hand it to the compiler. Most aren't language features at all: they're ordinary structs, enums, traits and `Drop`, arranged in shapes that Rust code tends to share. This page names those shapes, says what each costs, and shows six habits that look like idioms and aren't.
 
-If you know the design-pattern names, start here. "Close" is the word: each Rust form does the job, not the whole class diagram.
+Outputs are from Linux on 64-bit ARM, Rust 1.99.1, debug build.
+
+If you know the design-pattern names, start with this table. "Close" is the word: each Rust form does the job, not the whole class diagram.
 
 | Pattern | In Rust | Where |
 |---|---|---|
@@ -18,23 +20,33 @@ Observer, Visitor and Decorator have no row: they are written with traits, closu
 
 ## Newtype: a type for each meaning
 
-A newtype is a struct with one field ([Structs](/learn/structs/#tuple-structs-and-unit-structs) shows the compiler refusing a mix-up of two). Wrapping adds no data, and it lets you implement a trait on a type you do not own:
+A newtype is a struct with one field ([Structs](/learn/structs/#tuple-structs-and-unit-structs) shows the compiler refusing a mix-up of two). Wrapping adds no data, and it lets you implement a trait on a type you don't own:
 
 <Snippet file="newtype.rs" />
 
-The sizes match their fields. `Names` is the second use: [the orphan rule](/learn/traits/#why-the-orphan-rule-exists) lets you implement a trait only if you own the trait or the type, so `impl Display for Vec<String>` is refused ([the Book](https://doc.rust-lang.org/book/ch20-02-advanced-traits.html#implementing-external-traits-with-the-newtype-pattern) uses a wrapper). The wrapper starts with none of the inner type's methods or operators. A private field turns a newtype from a label into a guarantee, as the next section shows.
+The sizes match their fields: the wrapper is free.
+
+`Names` is the second use. [The orphan rule](/learn/traits/#why-the-orphan-rule-exists) lets you implement a trait only if you own the trait or the type, so `impl Display for Vec<String>` is refused ([the Book](https://doc.rust-lang.org/book/ch20-02-advanced-traits.html#implementing-external-traits-with-the-newtype-pattern) uses a wrapper). The wrapper starts with none of the inner type's methods or operators.
+
+A private field turns a newtype from a label into a guarantee, as the next section shows.
 
 ## Parse, don't validate
 
-A function that returns `bool` leaves every later function to trust that someone called it. A function that returns a `Port` hands out proof: the check happens once, where text becomes a value, and `listen` takes a `Port` and checks nothing. The phrase is from [an essay by Alexis King](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/):
+A function that returns `bool` leaves every later function to trust that someone called it. A function that returns a `Port` hands out proof. The check happens once, where text becomes a value, and `listen` takes a `Port` and checks nothing. The phrase is from [an essay by Alexis King](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/):
 
 <Snippet file="parse-dont-validate.rs" />
 
-Two things make it work. The field is private to the module, so code outside it cannot write `Port(0)`:
+Two things make it work. First, the field is private to the module, so code outside it can't write `Port(0)`:
 
 <Snippet file="port-private.fail.rs" />
 
-And the constructor returns a `Result`, so a caller has to deal with the bad input. `impl TryFrom<u32> for Port` is the standard name for "convert, and it may fail" (the first exercise writes one), `FromStr` is what `str::parse` calls, and `From` is for conversions that cannot fail ([Common traits](/learn/common-traits/#converting-between-types)). Code inside the `port` module can still build a bad `Port`, because privacy is per module ([Modules](/learn/modules/)): the module is the boundary you have to trust.
+Second, the constructor returns a `Result`, so a caller has to deal with the bad input. The standard traits have names for this:
+
+- `impl TryFrom<u32> for Port` is "convert, and it may fail" (the first exercise writes one).
+- `FromStr` is what `str::parse` calls.
+- `From` is for conversions that can't fail ([Common traits](/learn/common-traits/#converting-between-types)).
+
+One hole remains: code inside the `port` module can still build a bad `Port`, because privacy is per module ([Modules](/learn/modules/)). The module is the boundary you have to trust.
 
 ## Make illegal states unrepresentable
 
@@ -46,15 +58,21 @@ Three fields that must agree, and nothing making them agree:
 
 <Snippet file="states-enum.rs" />
 
-There is no spelling for "done and failed". When you add a state, a `match` that forgets it and has no `_` arm stops compiling (E0004, shown in [Match](/learn/match/)), so the compiler lists the places to update. Java's `sealed` types and Kotlin's `when` check this too ([Enums](/learn/enums/) compares them).
+Now there's no way to spell "done and failed". And when you add a state, a `match` that forgets it and has no `_` arm stops compiling (E0004, shown in [Match](/learn/match/)), so the compiler lists the places to update. Java's `sealed` types and Kotlin's `when` check this too ([Enums](/learn/enums/) compares them).
 
 ## Typestate: the state is in the type
 
-An enum is right when the next state depends on data you learn while running. When the order of calls is known in advance, you can put the state in the type, so a call in the wrong state does not compile. `Closed` and `Open` are unit structs, types with no fields. Rust rejects a type parameter that no field uses (E0392, compile-checked), so `PhantomData<State>` is the field that mentions `State` and holds no data. `connect` takes `self` by value, so the closed connection is gone and an open one comes back; every transition rebuilds the struct:
+An enum is right when the next state depends on data you learn while running. When the order of calls is known in advance, you can put the state in the type, so a call in the wrong state doesn't compile.
+
+How the pieces fit:
+
+- `Closed` and `Open` are unit structs, types with no fields.
+- Rust rejects a type parameter that no field uses (E0392, compile-checked), so `PhantomData<State>` is the field that mentions `State` and holds no data.
+- `connect` takes `self` by value, so the closed connection is gone and an open one comes back. Every transition rebuilds the struct.
 
 <Snippet file="typestate.rs" />
 
-All three sizes match: the state costs no space in this program. Misuse is an error about a method that does not exist yet:
+All three sizes match: the state costs no space in this program. Misuse is an error about a method that doesn't exist yet:
 
 <Snippet file="typestate-misuse.fail.rs" />
 
@@ -70,7 +88,9 @@ Rust has no default or named arguments ([What Rust lacks](/learn/what-rust-lacks
 
 <Snippet file="default-update.rs" />
 
-`..` takes the fields you do not name: a `Copy` field is copied and a `String` is moved, which is the [gotcha](#gotcha) above and the rule [Structs](/learn/structs/) shows. When only `Copy` fields are taken, the original stays whole (compile-checked). When fields need checking together, or the list is long, use a builder ([Methods](/learn/methods/#chaining-and-builders) shows both shapes of setter). What this page adds is the end of the chain: one `build` that checks the whole value and returns a `Result`.
+`..` takes the fields you don't name: a `Copy` field is copied and a `String` is moved, which is the [gotcha](#gotcha) above and the rule [Structs](/learn/structs/) shows. When only `Copy` fields are taken, the original stays whole (compile-checked).
+
+When fields need checking together, or the list is long, use a builder ([Methods](/learn/methods/#chaining-and-builders) shows both shapes of setter). What this page adds is the end of the chain: one `build` that checks the whole value and returns a `Result`.
 
 <Snippet file="builder.rs" />
 
@@ -78,29 +98,39 @@ The [Rust Design Patterns](https://rust-unofficial.github.io/patterns/patterns/c
 
 ## Guards: cleanup tied to a scope
 
-A guard is a value whose `drop` undoes something. `drop` runs when the value leaves its scope, so the cleanup happens on `return` and on `?` as well as at the end (the `MutexGuard` in [Shared state](/learn/shared-state/) is one, and [Smart pointers](/learn/smart-pointers/) has the pointers that free on drop). You will rarely write your own: a `File` or a `MutexGuard` is usually the guard:
+A guard is a value whose `drop` undoes something. `drop` runs when the value leaves its scope, so the cleanup happens on `return` and on `?` as well as at the end (the `MutexGuard` in [Shared state](/learn/shared-state/) is one, and [Smart pointers](/learn/smart-pointers/) has the pointers that free on drop). You'll rarely write your own: a `File` or a `MutexGuard` is usually the guard:
 
 <Snippet file="guard.rs" />
 
-The second `parse` returned early with `?`, and its `leave` still printed. A guard cannot be forgotten, where try-with-resources, `using` and `with` run only if the caller writes them. The exercise below also checks a panic that unwinds (the stack is cleaned up as the panic travels). [Common traits](/learn/common-traits/#drop-the-trait-behind-scope-exit) compares `Drop` with `defer`, try-with-resources, `using`, `with` and C++ destructors.
+The second `parse` returned early with `?`, and its `leave` still printed. A guard can't be forgotten, where try-with-resources, `using` and `with` run only if the caller writes them. The exercise below also checks a panic that unwinds (the stack is cleaned up as the panic travels). [Common traits](/learn/common-traits/#drop-the-trait-behind-scope-exit) compares `Drop` with `defer`, try-with-resources, `using`, `with` and C++ destructors.
 
 ## Flat code
 
-`Option` and `Result` methods, `?`, `let ... else`, `matches!` and iterator chains keep code flat; each is taught with its type: [Option](/learn/option/), [Errors](/learn/errors/), [If/else](/learn/if-else/) for `let ... else`, [Match](/learn/match/#matches) and [Iterators](/learn/iterators/). A rule of thumb: `?` when failure should leave the function, a combinator when a value is only being transformed, `match` when the branches do different things. The `else` block of `let ... else` must not fall through: it ends in `return`, `break`, `continue` or `panic!`.
+`Option` and `Result` methods, `?`, `let ... else`, `matches!` and iterator chains keep code flat. Each is taught with its type: [Option](/learn/option/), [Errors](/learn/errors/), [If/else](/learn/if-else/) for `let ... else`, [Match](/learn/match/#matches) and [Iterators](/learn/iterators/).
+
+A rule of thumb for picking one:
+
+- `?` when failure should leave the function.
+- A combinator when a value is only being transformed.
+- `match` when the branches do different things.
+
+The `else` block of `let ... else` must not fall through: it ends in `return`, `break`, `continue` or `panic!`.
 
 ## Traits at the edges
 
-`impl Trait` in an argument is shorthand for a generic parameter, so the caller picks the type at compile time. With a closure it is the Strategy pattern without a class per strategy ([Closures](/learn/closures/)). To choose the strategy at run time, store it as a `Box<dyn Fn(i32) -> bool>`, or a `Box<dyn Trait>` ([Traits](/learn/traits/)), as `rule` does:
+`impl Trait` in an argument is shorthand for a generic parameter, so the caller picks the type at compile time. With a closure it's the Strategy pattern without a class per strategy ([Closures](/learn/closures/)). To choose the strategy at run time, store it as a `Box<dyn Fn(i32) -> bool>`, or a `Box<dyn Trait>` ([Traits](/learn/traits/)), as `rule` does:
 
 <Snippet file="strategy.rs" />
 
-An extension trait adds methods to a type you do not own, by implementing your own trait for it. The methods exist only where the trait is imported:
+An extension trait adds methods to a type you don't own, by implementing your own trait for it. The methods exist only where the trait is imported:
 
 <Snippet file="extension.rs" />
 
 <Snippet file="extension-scope.fail.rs" />
 
-A sealed trait is public, but outsiders cannot implement it, because it has a supertrait in a private module that they cannot name. The [API Guidelines](https://rust-lang.github.io/api-guidelines/future-proofing.html#sealed-traits-protect-against-downstream-implementations-c-sealed) say it lets you add methods without breaking users. Here only the `shapes` module can implement `Shape`; a library would put the private module at its root. An `impl` from outside fails, and the error says why:
+A sealed trait is public, but outsiders can't implement it, because it has a supertrait in a private module that they can't name. The [API Guidelines](https://rust-lang.github.io/api-guidelines/future-proofing.html#sealed-traits-protect-against-downstream-implementations-c-sealed) say it lets you add methods without breaking users.
+
+Here only the `shapes` module can implement `Shape`; a library would put the private module at its root. An `impl` from outside fails, and the error says why:
 
 <Snippet file="sealed.fail.rs" />
 
@@ -108,7 +138,7 @@ A sealed trait is public, but outsiders cannot implement it, because it has a su
 
 ## Habits that look like idioms
 
-Rust Design Patterns has [a chapter of anti-patterns](https://rust-unofficial.github.io/patterns/anti_patterns/index.html). These six look like help; each pair below is a real before and after.
+These six feel like help when you write them. Each pair below is a real before and after. (Rust Design Patterns has [a whole chapter of anti-patterns](https://rust-unofficial.github.io/patterns/anti_patterns/index.html).)
 
 ### `.clone()` to quiet the borrow checker
 
@@ -124,7 +154,7 @@ The book says the same: "Any changes between the two are not synchronized" ([Clo
 
 <Snippet file="clone-fixed.rs" />
 
-A clone is sometimes right, but it is a decision about two owners, not a way to end an error.
+A clone is sometimes right, but it's a decision about two owners, not a way to end an error.
 
 ### `unwrap` in a library
 
@@ -142,7 +172,7 @@ It compiles, and the borrow rules become run-time panics:
 
 <Snippet file="rc-everywhere.panic.rs" />
 
-If you come from a garbage-collected language, this is what shared mutable references everywhere look like in Rust. Pass `&mut` down and let the compiler check the same rule. A loop that passes a plain `&mut Vec` to a function while iterating it is E0502 (compile-checked), and building the new notes first fixes it. `Rc<RefCell<_>>` is for the cases [Smart pointers](/learn/smart-pointers/#rcrefcellt-shared-and-changeable) lists:
+If you come from a garbage-collected language, this is what shared mutable references everywhere look like in Rust. Pass `&mut` down instead, and let the compiler check the same rule. A loop that passes a plain `&mut Vec` to a function while iterating it is E0502 (compile-checked), and building the new notes first fixes it. `Rc<RefCell<_>>` is for the cases [Smart pointers](/learn/smart-pointers/#rcrefcellt-shared-and-changeable) lists:
 
 <Snippet file="rc-fixed.rs" />
 
@@ -152,13 +182,13 @@ Any string compiles, and a typo falls into the default arm:
 
 <Snippet file="stringly.rs" />
 
-Parse the text into an enum once, at the edge. The typo becomes an error you can show, and inside the program a typo like `Mode::Wrtie` does not compile (E0599, compile-checked):
+Parse the text into an enum once, at the edge. The typo becomes an error you can show, and inside the program a typo like `Mode::Wrtie` doesn't compile (E0599, compile-checked):
 
 <Snippet file="typed.rs" />
 
 ### Generics nobody uses
 
-A parameter nobody varies buys a longer signature, and an error when an argument does not say what it is:
+A parameter nobody varies buys a longer signature, and an error when an argument doesn't say what it is:
 
 <Snippet file="over-generic.fail.rs" />
 
@@ -196,11 +226,11 @@ Go reaches the same ends with different tools:
 | the zero value of every type | `Default`, which a type opts into |
 | `ParsePort(s) (Port, error)` (the layer 1 program) | `Port::parse(s) -> Result<Port, _>` |
 
-Every Go type has a [zero value](https://go.dev/ref/spec#The_zero_value) (`var p Port` gave `0` above), so a `Port` that cannot be invalid is a convention. Functional options are Rob Pike's idea, written up in Dave Cheney's [functional options](https://dave.cheney.net/2014/10/17/functional-options-for-friendly-apis) post; in Rust a builder with one final `build` does the same job.
+Every Go type has a [zero value](https://go.dev/ref/spec#The_zero_value) (`var p Port` gave `0` above), so a `Port` that can't be invalid is a convention. Functional options are Rob Pike's idea, written up in Dave Cheney's [functional options](https://dave.cheney.net/2014/10/17/functional-options-for-friendly-apis) post; in Rust a builder with one final `build` does the same job.
 </ForLang>
 
 <ForLang only="java">
-Java has the same gap in named and default arguments, so your `Builder` carries over nearly one to one; Rust's `build` returns a `Result` where Java's throws `IllegalStateException`, and each setter takes `self` by value. Java also refuses the mix-up of two record types (`incompatible types: OrderId cannot be converted to UserId`).
+Java has the same gap in named and default arguments, so your `Builder` carries over nearly one to one. Rust's `build` returns a `Result` where Java's throws `IllegalStateException`, and each setter takes `self` by value. Java also refuses the mix-up of two record types (`incompatible types: OrderId cannot be converted to UserId`).
 
 <Snippet file="idioms.java" />
 
@@ -230,13 +260,17 @@ Rust has no named or default arguments, which is why the builder is more common 
 | parse, don't validate | a class that checks in `__init__` or `__post_init__` (the frozen dataclass below) | a class with a private constructor (the layer 1 program) |
 | defaults | keyword defaults, `replace` | spread: `{...defaults, port}` |
 
-Enums with data are your discriminated union, with the `match` checked for exhaustiveness. `NewType` and a brand both vanish when the program runs: Python let the wrong id through and printed `user #7` (a checker such as mypy would flag it; not run), while TypeScript's compiler refuses it (`Argument of type 'OrderId' is not assignable to parameter of type 'UserId'`). Python's checking class raises, so nothing makes the caller handle the failure; a Rust `Result` does.
+Enums with data are your discriminated union, with the `match` checked for exhaustiveness.
+
+`NewType` and a brand both vanish when the program runs. Python let the wrong id through and printed `user #7` (a checker such as mypy would flag it; not run), while TypeScript's compiler refuses it (`Argument of type 'OrderId' is not assignable to parameter of type 'UserId'`). Python's checking class raises, so nothing makes the caller handle the failure; a Rust `Result` does.
 
 <Snippet file="idioms.py" />
 
 <Snippet file="idioms.ts" />
 
-TypeScript's `private` is erased too: `new (Port as any)(0)` built a `Port` holding `0` (compile-checked). A Rust newtype is no bigger than its field, as `size_of` showed, so nothing marks it at run time either. What differs is the build: safe code has no cast from a number to a `Port`, and with a private field your functions are the only way to get one. An extension trait is like monkey-patching a method onto `str`, visible only where you import the trait.
+TypeScript's `private` is erased too: `new (Port as any)(0)` built a `Port` holding `0` (compile-checked). A Rust newtype is no bigger than its field, as `size_of` showed, so nothing marks it at run time either. What differs is the build: safe code has no cast from a number to a `Port`, and with a private field your functions are the only way to get one.
+
+An extension trait is like monkey-patching a method onto `str`, visible only where you import the trait.
 </ForLang>
 
 <ForLang only="c cpp">
@@ -254,14 +288,22 @@ C++ refuses it, because two distinct structs have no conversion between them (`c
 
 <Snippet file="idioms.cpp" />
 
-A C++ constructor has no return value, so it throws; the layer 1 program uses a private constructor and a static factory, the same shape as Rust, and the factory can return `std::optional`. Nothing makes the caller look at it, where the value inside a Rust `Result` is reached only by matching it or passing it on with `?`. C has no way to hide a struct's fields except an incomplete type in the header.
+A C++ constructor has no return value, so it throws. The layer 1 program uses a private constructor and a static factory, the same shape as Rust, and the factory can return `std::optional`. Nothing makes the caller look at it, where the value inside a Rust `Result` is reached only by matching it or passing it on with `?`.
+
+C has no way to hide a struct's fields except an incomplete type in the header.
 </ForLang>
 
 <p class="lr-layer" id="layer-deeper">Going deeper</p>
 
 ## An idiom proves one thing
 
-Each idiom that guards something (newtype, parse, enums, typestate, sealed) moves one rule into the compiler, and that rule is all it checks. A `Port` can be valid and the wrong port. A typestate guards the order of calls and not whether the server is up. A sealed trait stops outside implementations, not wrong ones inside the crate. Reach for an idiom when the rule is easy to break and costly to find later, and leave the rest to tests ([Testing](/build/testing/)).
+Each idiom that guards something (newtype, parse, enums, typestate, sealed) moves one rule into the compiler, and that rule is all it checks:
+
+- A `Port` can be valid and the wrong port.
+- A typestate guards the order of calls, not whether the server is up.
+- A sealed trait stops outside implementations, not wrong ones inside the crate.
+
+Reach for an idiom when the rule is easy to break and costly to find later, and leave the rest to tests ([Testing](/build/testing/)).
 
 ## What an idiom costs
 
@@ -286,11 +328,11 @@ The [Rust API Guidelines checklist](https://rust-lang.github.io/api-guidelines/c
 Replace each `todo!()` and run until it prints `all checks passed`. The starters compile and fail when run.
 
 <Exercise name="celsius" title="A temperature the type keeps valid">
-Write `TryFrom<f64>` for `Celsius`, as `TryFrom<u32>` for `Port` does above: NaN and both infinities are `NotFinite`, anything below -273.15 is `BelowAbsoluteZero`, and -273.15 itself is allowed. The field stays private. A check that only tests `degrees < -273.15` compiles and fails, because NaN is not less than anything.
+Write `TryFrom<f64>` for `Celsius`, as `TryFrom<u32>` for `Port` does above: NaN and both infinities are `NotFinite`, anything below -273.15 is `BelowAbsoluteZero`, and -273.15 itself is allowed. The field stays private. A check that only tests `degrees < -273.15` compiles and fails, because NaN isn't less than anything.
 </Exercise>
 
 <Exercise name="request" title="A builder that checks at the end">
-Finish `RequestBuilder`: defaults, chained setters where the last call wins, and one `build` that returns `MissingUrl`, `EmptyUrl` (blank after trimming) or `UnknownMethod` (with the method as given). The known methods are GET, POST, PUT and DELETE in any case, and the built request holds the method in upper case. A setter does not judge: a bad method replaced before `build` is fine, so checking inside the setters fails.
+Finish `RequestBuilder`: defaults, chained setters where the last call wins, and one `build` that returns `MissingUrl`, `EmptyUrl` (blank after trimming) or `UnknownMethod` (with the method as given). The known methods are GET, POST, PUT and DELETE in any case, and the built request holds the method in upper case. A setter doesn't judge: a bad method replaced before `build` is fine, so checking inside the setters fails.
 </Exercise>
 
 <Exercise name="guard" title="A guard that closes on each way out">

@@ -1,18 +1,22 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs come from Linux on 64-bit ARM (8 cores), Rust 1.99.1, debug build. Thread timing is not repeatable, so each Rust program here prints the same on every run: it joins its threads before printing, or uses a `Barrier` (threads wait at it until all have arrived) to force an order. Only the gotcha's racy programs vary, and say so.
+Three threads pushing to one list compiles in most languages, and it's a race. Rust won't build it. This page is what you reach for instead: `Arc` to give a value several owners, `Mutex` and its relatives to take turns, atomics for a single number, and the two bugs the compiler can't catch for you.
+
+Outputs are from Linux on 64-bit ARM (8 cores), Rust 1.99.1, debug build. Thread timing isn't repeatable, so every Rust program here joins its threads before printing, or lines them up at a `Barrier` (threads wait there until all have arrived). They print the same every run. Only the gotcha's racy programs vary, and they say so.
 
 ## What Rust refuses
 
-A **data race** is two accesses to the same memory with nothing ordering them, at least one a write and at least one not atomic (the wording of the [`atomic` docs](https://doc.rust-lang.org/std/sync/atomic/index.html#memory-model-for-atomic-accesses)). In the gotcha near the top, `move` hands the list to the first thread (E0382). An `Arc` shares a value but, through `Deref`, hands out only `&`:
+In the gotcha near the top, `move` hands the list to the first thread, and the second gets E0382. Wrap the list in an `Arc` and you hit the next wall. An `Arc` shares a value, but through `Deref` it hands out only `&`:
 
 <Snippet file="arc-read-only.fail.rs" />
 
-A `Mutex` holds the value, so there is no way to reach it without asking:
+A `Mutex` holds the value, so you can't reach it without asking:
 
 <Snippet file="no-access.fail.rs" />
 
-The `help:` is the recipe: `lock().unwrap()`. `Arc<Mutex<T>>` means many owners (`Arc`), one user at a time (`Mutex`). In safe Rust a data race does not compile; [deadlocks and logic races](#what-rust-does-not-prevent) do.
+The `help:` is the recipe: `lock().unwrap()`. `Arc<Mutex<T>>` means many owners (`Arc`), one user at a time (`Mutex`).
+
+What all this rules out is a **data race**: two accesses to the same memory with nothing ordering them, at least one a write and at least one not atomic (the wording of the [`atomic` docs](https://doc.rust-lang.org/std/sync/atomic/index.html#memory-model-for-atomic-accesses)). In safe Rust a data race doesn't compile. [Deadlocks and logic races](#what-rust-does-not-prevent) do.
 
 ## `Arc<T>`: owners across threads
 
@@ -24,19 +28,23 @@ An `Rc` updates its count with no protection, so the compiler refuses to send on
 
 ## `Mutex<T>`: the data lives inside the lock
 
-`lock()` waits until no one else holds the lock, then returns a **guard**. The guard derefs to the data, and when it is dropped the lock opens ([Common traits](/learn/common-traits/) covers `Drop`). `lock` returns a `Result` because of poisoning, next section. It takes `&self`, so a shared `&Mutex` can still reach the data mutably: a `Mutex` is the thread-safe `RefCell` ([Smart pointers](/learn/smart-pointers/#cell-and-refcell-change-it-through-a-shared-reference)). Each `+= 1` below is a read, an add and a write, and the lock makes those three steps one:
+`lock()` waits until no one else holds the lock, then returns a **guard**. The guard derefs to the data, and when it's dropped the lock opens ([Common traits](/learn/common-traits/) covers `Drop`). `lock` returns a `Result` because of poisoning (next section).
+
+`lock` takes `&self`, so a shared `&Mutex` can still reach the data mutably: a `Mutex` is the thread-safe `RefCell` ([Smart pointers](/learn/smart-pointers/#cell-and-refcell-change-it-through-a-shared-reference)). Each `+= 1` below is a read, an add and a write, and the lock makes those three steps one:
 
 <Snippet file="counter.rs" />
 
-`try_lock` returns `Err` at once instead of waiting, so the next programs use it to ask whether the lock is free:
+When does the lock open? `try_lock` returns `Err` at once instead of waiting, so the next programs use it to ask whether the lock is free:
 
 <Snippet file="guard.rs" />
 
-A temporary guard dies at the end of its statement; a named guard lives to the end of its block, or until `drop`. The surprise is a temporary in the head of a `match`, `if let` or `while let`, which lives through the whole body. An `if` condition releases it, and edition 2024 (this page's) drops an `if let` guard before the `else`:
+A temporary guard dies at the end of its statement. A named guard lives to the end of its block, or until `drop`. The surprise is a temporary in the head of a `match`, `if let` or `while let`: it lives through the whole body. An `if` condition releases it, and edition 2024 (this page's) drops an `if let` guard before the `else`:
 
 <Snippet file="temporaries.rs" />
 
-Locking again in such a body, from the same thread, is a bug: the [`lock` docs](https://doc.rust-lang.org/std/sync/struct.Mutex.html#method.lock) call the behaviour unspecified and say it might panic or deadlock. Bind the value first, as `let n = ...;` does. A `Mutex` is not reentrant because its guard gives `&mut`, and a second guard on one thread would be a second `&mut` to the same data; the unstable `ReentrantLock` (`check-unstable-sync.fail.rs`) hands out only `&` for [that reason](https://doc.rust-lang.org/std/sync/struct.ReentrantLockGuard.html).
+So don't lock again inside such a body from the same thread. The [`lock` docs](https://doc.rust-lang.org/std/sync/struct.Mutex.html#method.lock) call that unspecified and say it might panic or deadlock. Bind the value first, as `let n = ...;` does.
+
+Why isn't a `Mutex` reentrant? Its guard gives `&mut`, and a second guard on one thread would be a second `&mut` to the same data. The unstable `ReentrantLock` (`check-unstable-sync.fail.rs`) hands out only `&` for [that reason](https://doc.rust-lang.org/std/sync/struct.ReentrantLockGuard.html).
 
 ## When a thread panics: poisoning
 
@@ -44,39 +52,47 @@ If a thread panics while it holds a guard, the data may be half updated. The `Mu
 
 <Snippet file="poison.rs" />
 
-The docs call the data "likely tainted". `into_inner` on the error is the way back in, and `clear_poison` (Rust 1.77) marks the repair done. Most code simply unwraps, as the docs note, which turns one panic into a panic in every thread that touches the lock:
+The docs call the data "likely tainted". `into_inner` on the error is the way back in, and `clear_poison` (Rust 1.77) marks the repair done. Most code unwraps, as the docs note, and that turns one panic into a panic in every thread that touches the lock:
 
 <Snippet file="poison-unwrap.rs" />
 
-That is a design choice. [The translating section](#translating-from-what-you-know) runs the same failure in Go, Java, Kotlin, C#, Python, C++ and C, where the lock simply opens and the next thread sees the half-done state. A non-poisoning `Mutex` is also unstable in Rust 1.99.1; the `parking_lot` crate's `Mutex` does not poison.
+That's a design choice. [The translating section](#translating-from-what-you-know) runs the same failure in Go, Java, Kotlin, C#, Python, C++ and C, where the lock opens anyway and the next thread sees the half-done state. A non-poisoning `Mutex` is also unstable in Rust 1.99.1; the `parking_lot` crate's `Mutex` doesn't poison.
 
 ## `RwLock<T>`: many readers or one writer
 
-`read()` gives a shared guard, any number at once. `write()` gives an exclusive one, and only a panicking writer poisons the lock. Two reader threads below meet at a barrier, so each must hold its guard while the other arrives; if readers excluded each other this would never finish:
+`read()` gives a shared guard, any number at once. `write()` gives an exclusive one, and only a panicking writer poisons the lock. The two reader threads below meet at a barrier, so each holds its guard while the other arrives. If readers shut each other out, this would never finish:
 
 <Snippet file="rwlock.rs" />
 
-If a writer is waiting, may new readers go ahead? The docs leave the policy to the operating system and promise none. An `RwLock<T>` is shared across threads only when `T` is `Sync` too, where a `Mutex<T>` needs just `Send` (`check-rwlock-sync.fail.rs`). Start with a `Mutex`, and switch when many threads really do read at once.
+If a writer is waiting, may new readers go ahead? The docs leave that to the operating system and promise nothing. An `RwLock<T>` can be shared across threads only when `T` is `Sync` too, where a `Mutex<T>` needs only `Send` (`check-rwlock-sync.fail.rs`). Start with a `Mutex`, and switch when many threads really do read at once.
 
 ## Atomics: one value, no lock
 
-An atomic type changes a single integer, flag or pointer in one indivisible step; it exists for `bool`, the integers and raw pointers, not for a struct. `fetch_add` returns the old value. `compare_exchange(current, new, ..)` writes only if the value is still `current`, and says what it found otherwise. `compare_exchange_weak` may fail even when the values match, so it goes in a retry loop; `try_update` is that loop written for you (`fetch_update` is its older, now deprecated name). A `static` needs no `Arc`.
+For a counter or a flag, a lock is overkill. An atomic type changes a single integer, flag or pointer in one indivisible step. It exists for `bool`, the integers and raw pointers, not for a struct.
+
+- `fetch_add` returns the old value.
+- `compare_exchange(current, new, ..)` writes only if the value is still `current`, and tells you what it found otherwise.
+- `compare_exchange_weak` may fail even when the values match, so it goes in a retry loop. `try_update` is that loop written for you (`fetch_update` is its older, now deprecated name).
+
+A `static` needs no `Arc`:
 
 <Snippet file="atomic.rs" />
 
-The extra arguments are orderings ([Going deeper](#orderings-and-what-they-promise)); use `SeqCst` when unsure. Atomics make each operation indivisible, not a sequence of them: this load-then-store loses an update every run, because the barrier makes both threads read first:
+The extra arguments are orderings ([Going deeper](#orderings-and-what-they-promise)); use `SeqCst` when unsure. Careful: atomics make each operation indivisible, not a sequence of them. This load-then-store loses an update every run, because the barrier makes both threads read first:
 
 <Snippet file="atomic-lost.rs" />
 
 ## `Condvar`: wait until something is true
 
-A condition variable puts a thread to sleep until another thread says something changed. It pairs with a `Mutex` holding the state. `wait_while` releases the lock while asleep, takes it back on waking, and re-checks the condition, because a wake-up can be spurious (with no `notify` behind it; the [docs](https://doc.rust-lang.org/std/sync/struct.Condvar.html) say so). The closure says when to keep sleeping: the call "blocks the current thread until the provided condition becomes false". The second half notifies before anyone waits, and the flag makes that safe.
+A condition variable puts a thread to sleep until another thread says something changed. It pairs with a `Mutex` holding the state.
+
+`wait_while` releases the lock while asleep, takes it back on waking, and re-checks the condition. The re-check matters because a wake-up can be spurious, with no `notify` behind it (the [docs](https://doc.rust-lang.org/std/sync/struct.Condvar.html) say so). Read the closure backwards from what you might expect: it says when to keep sleeping, and the call "blocks the current thread until the provided condition becomes false". The second half notifies before anyone waits, and the flag makes that safe.
 
 <Snippet file="condvar.rs" />
 
 ## What Rust does not prevent
 
-The type system rules out data races, and says nothing about these two problems.
+The type system rules out data races. It says nothing about these two.
 
 **Deadlock.** Each thread below holds one lock and wants the other's. `try_lock` shows what `lock` would have done, which is wait forever, so the program can run and report it:
 
@@ -84,7 +100,7 @@ The type system rules out data races, and says nothing about these two problems.
 
 Nothing in a type records lock order. The cures are one agreed order (the second exercise), one lock at a time, or one lock for both.
 
-**Logic races.** [Send and Sync](/learn/send-sync/#what-they-do-not-prevent) runs one: every access is locked, and the balance still goes negative, because the check and the change lock separately. The cure is one guard across both. Two threads each try to take 60 from 100, and exactly one succeeds in either order:
+**Logic races.** [Send and Sync](/learn/send-sync/#what-they-do-not-prevent) runs one: every access is locked, and the balance still goes negative, because the check and the change lock separately. The cure is one guard across both. Here two threads each try to take 60 from 100, and exactly one succeeds, in either order:
 
 <Snippet file="one-guard.rs" />
 
@@ -94,7 +110,9 @@ While a guard lives, every other thread that wants the lock waits. Do the slow w
 
 <Snippet file="slow-part.rs" />
 
-In `async` code a function can pause at an `.await` with its guard alive. A future holding a `MutexGuard` across an `.await` is not `Send`, so a runtime's `spawn` refuses it ([Async basics](/learn/async-basics/) shows the error). A lock taken in a temporary, or in a block that ends before the `.await`, is accepted (`check-guard-dropped.rs`); a named guard that is used and then passed to `drop` is still refused on 1.99.1 (`check-guard-drop.fail.rs`). To hold a lock across an `.await` on purpose, [Tokio](/build/tokio/) has `tokio::sync::Mutex`.
+In `async` code a function can pause at an `.await` with its guard alive. A future holding a `MutexGuard` across an `.await` isn't `Send`, so a runtime's `spawn` refuses it ([Async basics](/learn/async-basics/) shows the error).
+
+The fix is to end the guard before the `.await`: a lock taken in a temporary, or in a block that ends first, is accepted (`check-guard-dropped.rs`). Oddly, a named guard that's used and then passed to `drop` is still refused on 1.99.1 (`check-guard-drop.fail.rs`). To hold a lock across an `.await` on purpose, [Tokio](/build/tokio/) has `tokio::sync::Mutex`.
 
 ## Which tool, and how big a lock
 
@@ -107,11 +125,19 @@ In `async` code a function can pause at an `.await` with its guard alive. A futu
 | sleep until a condition holds | `Mutex` plus `Condvar` | `condvar.rs` |
 | a value built once, first use wins | `OnceLock`, `LazyLock` | `check-once.rs` |
 
-If threads produce values that one place consumes, use a [channel](/learn/channels/): a queue that moves each value from a sender to a receiver, so one thread owns it at any moment and no lock is needed. If many threads read and update one table, share it. Neither is the better one in general; the question is whether the data should move or stay put. The `entry` call does a map's compound update inside the one lock, as Java's `merge` does:
+Share, or send? If threads produce values that one place consumes, use a [channel](/learn/channels/): a queue that moves each value from a sender to a receiver, so one thread owns it at any moment and no lock is needed. If many threads read and update one table, share it. Neither wins in general; the question is whether the data should move or stay put.
+
+For the shared table, `entry` does a map's compound update inside the one lock, as Java's `merge` does:
 
 <Snippet file="tally.rs" />
 
-`std` has no concurrent map: the options are a `Mutex<HashMap>`, a map split into shards, or a crate (`dashmap` for a map, see [Maps](/learn/maps/); `crossbeam-queue` for queues). How much one lock covers is a separate choice. One lock around everything is the simplest and has no lock-order problem, but shuts out every other thread. A lock per item lets threads on different items run at once, though a view of several items needs several locks, in an agreed order. Shards sit in between: threads on different shards run together, and your code picks the shard (`check-granularity.rs` asserts these three).
+`std` has no concurrent map. Your options are a `Mutex<HashMap>`, a map split into shards, or a crate (`dashmap` for a map, see [Maps](/learn/maps/); `crossbeam-queue` for queues).
+
+How much one lock covers is a separate choice (`check-granularity.rs` asserts these three):
+
+- **One lock around everything** is the simplest and has no lock-order problem, but shuts out every other thread.
+- **A lock per item** lets threads on different items run at once, though a view of several items needs several locks, in an agreed order.
+- **Shards** sit in between: threads on different shards run together, and your code picks the shard.
 
 ## Translating from what you know
 
@@ -197,7 +223,9 @@ Your atomics are the `SeqCst` row. `AtomicInteger` has the memory effects of a `
 </ForLang>
 
 <ForLang only="python">
-CPython 3.13's global interpreter lock (GIL) lets one thread run bytecode at a time, which keeps the interpreter's own objects consistent. It does not make your read-modify-write one step: the [Python FAQ](https://docs.python.org/3/faq/library.html#what-kinds-of-global-value-mutation-are-thread-safe) lists `L.append(x)` as atomic and `i = i + 1` as not. On CPython 3.13.5, eight threads adding 1,000,000 times each lost updates only in the form with a Python-level function call between the read and the write; the other forms were exact every time. That is an implementation detail, not a guarantee. The program prints the same every run ([Send and Sync](/learn/send-sync/) shows the lost totals); the page ran no free-threaded Python:
+The GIL doesn't save your counter. CPython 3.13's global interpreter lock lets one thread run bytecode at a time, which keeps the interpreter's own objects consistent. It doesn't make your read-modify-write one step: the [Python FAQ](https://docs.python.org/3/faq/library.html#what-kinds-of-global-value-mutation-are-thread-safe) lists `L.append(x)` as atomic and `i = i + 1` as not.
+
+On CPython 3.13.5, eight threads adding 1,000,000 times each lost updates only in the form with a Python-level function call between the read and the write. The other forms were exact every time. That's an implementation detail, not a guarantee. The program prints the same every run ([Send and Sync](/learn/send-sync/) shows the lost totals); the page ran no free-threaded Python:
 
 <Snippet file="forms.py" />
 

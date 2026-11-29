@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs come from Linux on 64-bit ARM with Rust 1.99.1, in debug mode. A program here starts with no arguments and an environment of its own, so several start a copy of themselves with `Command` (it starts another program, and `.output()` runs it and captures what it printed; [Running other programs](#running-other-programs) teaches it). `env::current_exe()` is the path of the running program, and an argument tells the copy what to do. The tools they run (`echo`, `sort`, `sleep`, `sh`, `pwd`) are common on Linux and macOS; Windows has different ones. A `Duration` is an amount of time (see Time).
+This is the page for everything outside your program: its arguments, its environment, the clock, and other programs. Each has a surprise waiting. `set_var` needs `unsafe`. `process::exit` throws away what's in your `BufWriter`. A `Duration` can't go negative. And `Command` runs no shell, so `"echo hello"` isn't a program.
+
+Outputs are from Linux on 64-bit ARM, Rust 1.99.1, debug build. A program here starts with no arguments and an environment of its own, so several start a copy of themselves with `Command` ([Running other programs](#running-other-programs) teaches it; `.output()` runs the copy and captures what it printed). `env::current_exe()` is the path of the running program, and an argument tells the copy what to do. The tools they run (`echo`, `sort`, `sleep`, `sh`, `pwd`) are common on Linux and macOS; Windows has different ones.
 
 ## Arguments
 
@@ -8,7 +10,12 @@ Outputs come from Linux on 64-bit ARM with Rust 1.99.1, in debug mode. A program
 
 <Snippet file="args.rs" />
 
-The docs call the first item "traditionally the path of the executable" and say not to rely on it for security ([docs](https://doc.rust-lang.org/std/env/fn.args.html)). `"hello world"` is one argument because the parent passed it as one, and `*` arrives as `*` because no shell is involved (on Unix a shell expands globs before the program starts). `--flag=1` is only text: `std` has no flag parser, so use `clap` ([guide](/build/clap/)). A missing argument is `None` from `nth`, not an index error. `args()` panics on an argument that is not valid UTF-8, and a Unix file name can hold any bytes; `args_os()` does not ([run below](#strings-that-are-not-string)).
+The docs call the first item "traditionally the path of the executable" and say not to rely on it for security ([docs](https://doc.rust-lang.org/std/env/fn.args.html)). What else the run shows:
+
+- `"hello world"` is one argument because the parent passed it as one, and `*` arrives as `*` because no shell is involved (on Unix a shell expands globs before the program starts).
+- `--flag=1` is only text: `std` has no flag parser, so use `clap` ([guide](/build/clap/)).
+- A missing argument is `None` from `nth`, not an index error.
+- `args()` panics on an argument that isn't valid UTF-8, and a Unix file name can hold any bytes; `args_os()` doesn't ([run below](#strings-that-are-not-string)).
 
 ## Environment variables
 
@@ -16,7 +23,7 @@ The docs call the first item "traditionally the path of the executable" and say 
 
 <Snippet file="env-var.rs" />
 
-`unwrap_or_else` supplies a default for a missing variable only: an empty `RBC_LEVEL` stays `""`, unless `.filter(|v| !v.is_empty())` comes first. `.ok()` turns the `Result` into an `Option`, so `.and_then(|v| v.parse().ok())` turns a bad number into the default too. `vars()` is a snapshot in no promised order.
+Watch the empty case: `unwrap_or_else` supplies a default for a missing variable only. An empty `RBC_LEVEL` stays `""`, unless `.filter(|v| !v.is_empty())` comes first. `.ok()` turns the `Result` into an `Option`, so `.and_then(|v| v.parse().ok())` turns a bad number into the default too. `vars()` is a snapshot in no promised order.
 
 A program can change its own environment with `set_var` and `remove_var`. In the 2024 edition (the edition of every program here) both are `unsafe`:
 
@@ -36,15 +43,17 @@ A child inherits your variables; `env` adds one, `env_remove` hides one, `env_cl
 
 <Snippet file="where-am-i.rs" />
 
-`env::consts::OS` and `ARCH` are fixed at build time. A `Command` can have its own `current_dir`; `set_current_dir` is `chdir` on Unix (docs), which moves the whole process, so every relative path changes meaning.
+`env::consts::OS` and `ARCH` are fixed at build time. A `Command` can have its own `current_dir`. `set_current_dir` is `chdir` on Unix (docs), which moves the whole process, so every relative path changes meaning.
 
 ## Exit codes
 
-The [Errors lesson](/learn/errors/#exit-codes) shows which endings give which code. `ExitCode::from(n)` returns any `u8` from `main`. On Unix the operating system keeps only part of the number: the [`exit` docs](https://doc.rust-lang.org/std/process/fn.exit.html) say only the eight least significant bits count on most Unix-like platforms, and `0x0100` is 0 on Linux but 256 on Windows:
+The [Errors lesson](/learn/errors/#exit-codes) shows which endings give which code. `ExitCode::from(n)` returns any `u8` from `main`.
+
+On Unix the operating system keeps only part of the number: the [`exit` docs](https://doc.rust-lang.org/std/process/fn.exit.html) say only the eight least significant bits count on most Unix-like platforms, and `0x0100` is 0 on Linux but 256 on Windows:
 
 <Snippet file="exit-values.rs" />
 
-`process::exit` runs no destructors. This program returns once, exits once, and exits with text inside a `BufWriter`:
+`process::exit` runs no destructors, and that can cost you output. This program returns once, exits once, and exits with text inside a `BufWriter`:
 
 <Snippet file="exit-drop.rs" />
 
@@ -56,11 +65,15 @@ Elapsed times change on every run, so these programs print comparisons, never th
 
 ### `Instant`: measuring
 
-An `Instant` is a reading of a clock that is "monotonically nondecreasing", in the docs' words. You subtract two readings. It is `CLOCK_MONOTONIC` on Linux and `CLOCK_UPTIME_RAW` on macOS, and whether a system suspend counts "varies across platforms and Rust versions" ([docs](https://doc.rust-lang.org/std/time/struct.Instant.html)). `thread::sleep` sleeps for at least the time asked ([docs](https://doc.rust-lang.org/std/thread/fn.sleep.html), [Threads](/learn/threads/)), so the first check is safe:
+An `Instant` is a reading of a clock that is "monotonically nondecreasing", in the docs' words. You subtract two readings. It's `CLOCK_MONOTONIC` on Linux and `CLOCK_UPTIME_RAW` on macOS, and whether a system suspend counts "varies across platforms and Rust versions" ([docs](https://doc.rust-lang.org/std/time/struct.Instant.html)).
+
+`thread::sleep` sleeps for at least the time asked ([docs](https://doc.rust-lang.org/std/thread/fn.sleep.html), [Threads](/learn/threads/)), so the first check is safe:
 
 <Snippet file="time-instant.rs" />
 
-`Instant + Duration` builds a later instant without waiting, so the other lines do not depend on the clock. `duration_since` the wrong way round gives `0ns` today, and the docs add that "Future versions may reintroduce the panic in some circumstances". Say what you mean instead: `checked_duration_since` gives `None`, so you notice a mistake, and `saturating_duration_since` gives `0ns` on purpose.
+`Instant + Duration` builds a later instant without waiting, so the other lines don't depend on the clock.
+
+`duration_since` the wrong way round gives `0ns` today, and the docs add that "Future versions may reintroduce the panic in some circumstances". Say what you mean instead: `checked_duration_since` gives `None`, so you notice a mistake, and `saturating_duration_since` gives `0ns` on purpose.
 
 ### `SystemTime`: the wall clock
 
@@ -74,7 +87,9 @@ A `SystemTime` is the system clock, which a person can set, so two readings can 
 
 <Snippet file="time-duration.rs" />
 
-`as_secs` cuts off the fraction (1.5 s is `1`), so read `subsec_millis` or `as_secs_f64`. A `Duration` has no `Display`, deliberately (docs); `{:?}` prints `1.5s`. It is never negative, unlike the durations of Go, Java, Kotlin, C#, C++ and Python (their sections run one), so a plain `-` that would go below zero panics:
+`as_secs` cuts off the fraction (1.5 s is `1`), so read `subsec_millis` or `as_secs_f64`. A `Duration` has no `Display`, deliberately (docs); `{:?}` prints `1.5s`.
+
+A `Duration` is never negative, unlike the durations of Go, Java, Kotlin, C#, C++ and Python (their sections run one). So a plain `-` that would go below zero panics:
 
 <Snippet file="duration-sub.panic.rs" />
 
@@ -86,19 +101,28 @@ Use `checked_sub` or `saturating_sub`.
 
 <Snippet file="command-basic.rs" />
 
-A program name is a file name, so `"echo hello"` is not found. On Unix, arguments arrive as they are: `$HOME`, `*` and `;` did nothing, because no shell reads them. For a shell's pipes or globs, run `sh -c "..."` yourself and take care with the string. A program that fails is `Ok(status)`; `Err` means it could not be started or its output could not be read. A name without a slash is looked up in `PATH`, as `execvp` does; with a slash it is a path:
+A program name is a file name, so `"echo hello"` isn't found. On Unix, arguments arrive as they are: `$HOME`, `*` and `;` did nothing, because no shell reads them. For a shell's pipes or globs, run `sh -c "..."` yourself and take care with the string.
+
+A program that fails is `Ok(status)`; `Err` means it couldn't be started or its output couldn't be read. A name without a slash is looked up in `PATH`, as `execvp` does; with a slash it's a path:
 
 <Snippet file="path-lookup.rs" />
 
-`output()` gives the child an input already at its end ([docs](https://doc.rust-lang.org/std/process/struct.Command.html#method.output)). To feed it, pipe its stdin, write, and close. New here: `Stdio::piped()` asks for a pipe, `spawn` starts the child and returns at once, `child.stdin.take()` moves the pipe's write end out of the `Child` so you own it, and `try_wait` asks "finished?" without waiting (`None`: not yet).
+`output()` gives the child an input already at its end ([docs](https://doc.rust-lang.org/std/process/struct.Command.html#method.output)). To feed it, pipe its stdin, write, and close. Four new pieces:
+
+- `Stdio::piped()` asks for a pipe.
+- `spawn` starts the child and returns at once.
+- `child.stdin.take()` moves the pipe's write end out of the `Child` so you own it.
+- `try_wait` asks "finished?" without waiting (`None`: not yet).
 
 <Snippet file="command-pipe.rs" />
 
-`sort` cannot answer before its input ends, and the pipe stays open until `stdin` is dropped, so `try_wait` finds it running. `wait` and `wait_with_output` close a `stdin` still inside the `Child` ([docs](https://doc.rust-lang.org/std/process/struct.Child.html#method.wait)), but after `take()` it is yours to drop. Reading `sort`'s output before closing its input waits forever.
+`sort` can't answer before its input ends, and the pipe stays open until `stdin` is dropped, so `try_wait` finds it running. `wait` and `wait_with_output` close a `stdin` still inside the `Child` ([docs](https://doc.rust-lang.org/std/process/struct.Child.html#method.wait)), but after `take()` it's yours to drop. Reading `sort`'s output before closing its input waits forever.
 
 ### How the child ended
 
-`ExitStatus` wraps the wait status Unix gives the parent. `code()` is `Some` when the program exited (C's `WIFEXITED`, `WEXITSTATUS`); `signal()` is `Some` when a signal ended it (`WIFSIGNALED`, `WTERMSIG`), and then there is no exit code. `signal` and `into_raw` come from `ExitStatusExt`, an extension trait whose methods exist only after `use std::os::unix::process::ExitStatusExt`. `into_raw` is the number C's `system` returns. `Child::kill` is the one signal stable `std` can send:
+`ExitStatus` wraps the wait status Unix gives the parent. `code()` is `Some` when the program exited (C's `WIFEXITED`, `WEXITSTATUS`). `signal()` is `Some` when a signal ended it (`WIFSIGNALED`, `WTERMSIG`), and then there's no exit code.
+
+`signal` and `into_raw` come from `ExitStatusExt`, an extension trait whose methods exist only after `use std::os::unix::process::ExitStatusExt`. `into_raw` is the number C's `system` returns. `Child::kill` is the one signal stable `std` can send:
 
 <Snippet file="exit-status.rs" />
 
@@ -106,7 +130,7 @@ A program name is a file name, so `"echo hello"` is not found. On Unix, argument
 
 ### A deadline for a child
 
-`std` has no timeout for a child: `wait` blocks until it exits. The loop is yours: `spawn`, `try_wait` every few milliseconds until `Some` or you give up, then `kill` and `wait`. This one counts polls, so it prints no times:
+`std` has no timeout for a child: `wait` blocks until it exits. So the loop is yours: `spawn`, `try_wait` every few milliseconds until `Some` or you give up, then `kill` and `wait`. This one counts polls, so it prints no times:
 
 <Snippet file="child-timeout.rs" />
 
@@ -116,7 +140,9 @@ The `wait-timeout` crate does this for you. Go, Python, Java and Node build a de
 
 ## Strings that are not `String`
 
-A `String` is always valid UTF-8 ([Strings](/learn/strings/)), but arguments, variable values and file names arrive as bytes that on Unix need not be. `OsString` and `OsStr` hold them ([Files and I/O](/learn/files-io/) uses them for paths). This program passes the bytes `caf` and `0xE9` (a lone byte, not UTF-8) as an argument and a variable, built with `OsStrExt` from `std::os::unix`:
+A `String` is always valid UTF-8 ([Strings](/learn/strings/)), but arguments, variable values and file names arrive as bytes that on Unix needn't be. `OsString` and `OsStr` hold them ([Files and I/O](/learn/files-io/) uses them for paths).
+
+This program passes the bytes `caf` and `0xE9` (a lone byte, not UTF-8) as an argument and a variable, built with `OsStrExt` from `std::os::unix`:
 
 <Snippet file="non-utf8.rs" />
 
@@ -126,24 +152,28 @@ A `String` is always valid UTF-8 ([Strings](/learn/strings/)), but arguments, va
 
 The environment is one global for the whole process. The `set_var` docs say that, outside Windows, there is no thread-safe way to read it, since "most C libraries, including libc itself, do not advertise which functions read from the environment", and that in multi-threaded programs on those systems "the only sound option is to not use `set_var` or `remove_var` at all". So `unsafe` marks a promise: no other thread is running that could read or write the environment.
 
-C programmers know this: glibc marks `setenv` "MT-Unsafe" ([setenv(3)](https://man7.org/linux/man-pages/man3/setenv.3.html)), and the string `getenv` returns "can be modified by a subsequent call to getenv(), putenv(3), setenv(3), or unsetenv(3)" ([getenv(3)](https://man7.org/linux/man-pages/man3/getenv.3.html)). `env::var` copies into an owned `String`, so no pointer goes stale. Go's `os.Setenv` and Python's `os.environ[k] = v` are plain functions. Go guards its own copy with a lock (its `syscall` source), which protects Go code, but no lock inside one runtime stops C code in the same process calling `getenv` on another thread. Java has no call to change its own environment (its section runs the map throwing). For your own settings, pass a parameter.
+C programmers know this: glibc marks `setenv` "MT-Unsafe" ([setenv(3)](https://man7.org/linux/man-pages/man3/setenv.3.html)), and the string `getenv` returns "can be modified by a subsequent call to getenv(), putenv(3), setenv(3), or unsetenv(3)" ([getenv(3)](https://man7.org/linux/man-pages/man3/getenv.3.html)). `env::var` copies into an owned `String`, so no pointer goes stale.
+
+Go's `os.Setenv` and Python's `os.environ[k] = v` are plain functions. Go guards its own copy with a lock (its `syscall` source), which protects Go code, but no lock inside one runtime stops C code in the same process calling `getenv` on another thread. Java has no call to change its own environment (its section runs the map throwing).
+
+For your own settings, pass a parameter.
 
 ## Who closes the pipe
 
 The child sees "end of input" when the parent's write end is closed, which is why `command-pipe.rs` drops `stdin`. Go, Python and Node write and close inside the call (a reader as `Stdin`, `input=`, the `input` option; their sections run each). Rust has no `input=`; you write and close yourself, as `run-script` does.
 
-The `Stdio` docs add a trap: writing more than a pipe buffer's worth to the child's stdin without reading its stdout "may cause a deadlock" for a program that writes before it has read everything. The child's output pipe fills, so it stops reading, so the parent's write blocks. Such a program hangs, so the page does not run it. The docs' example avoids it by writing from a second thread ([Threads](/learn/threads/)) while the first reads.
+The `Stdio` docs add a trap: writing more than a pipe buffer's worth to the child's stdin without reading its stdout "may cause a deadlock" for a program that writes before it has read everything. The child's output pipe fills, so it stops reading, so the parent's write blocks. Such a program hangs, so the page doesn't run it. The docs' example avoids it by writing from a second thread ([Threads](/learn/threads/)) while the first reads.
 
 `std` does not wait for a child on its own, even when the `Child` is dropped. On some systems a finished, unwaited child stays in the process table as a "zombie" (`Child` docs), so long-running programs call `wait`.
 
 ## What `std` leaves to crates
 
-`ctrlc` and `signal-hook` catch Ctrl-C and other signals, which `std` cannot. `dotenvy` loads a `.env` file. `wait-timeout` gives a child a timeout, and Tokio covers timers in async code ([guide](/build/tokio/)).
+`ctrlc` and `signal-hook` catch Ctrl-C and other signals, which `std` can't. `dotenvy` loads a `.env` file. `wait-timeout` gives a child a timeout, and Tokio covers timers in async code ([guide](/build/tokio/)).
 
 ## Translating from what you know
 
 <ForLang only="go">
-Go's `os/exec` uses no shell either. A failing program is an error in Go and `Ok(status)` in Rust. `cmd.Run()` discards the child's output (no `Stdout`), where Rust's `status()` lets it print. `Stdin` takes a reader, and Go closes the pipe for you.
+Go's `os/exec` uses no shell either. The differences: a failing program is an error in Go and `Ok(status)` in Rust. `cmd.Run()` discards the child's output (no `Stdout`), where Rust's `status()` lets it print. `Stdin` takes a reader, and Go closes the pipe for you.
 
 <Snippet file="exec.go" />
 
@@ -174,7 +204,9 @@ All three pass arguments one by one, with no shell. A child killed by a signal i
 </ForLang>
 
 <ForLang only="java">
-`System.nanoTime()` is `Instant`: it is "not related to any other notion of system or wall-clock time" ([docs](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime())). `java.time.Instant.now()` "obtains the current instant from the system clock" ([docs](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html)), so it is `SystemTime`. The map from `System.getenv()` cannot be changed; a child's environment is edited on its `ProcessBuilder`:
+Careful with the names: Java's `Instant` is not Rust's. `System.nanoTime()` is Rust's `Instant`: it is "not related to any other notion of system or wall-clock time" ([docs](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime())). `java.time.Instant.now()` "obtains the current instant from the system clock" ([docs](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html)), so it's `SystemTime`.
+
+The map from `System.getenv()` cannot be changed; a child's environment is edited on its `ProcessBuilder`:
 
 <Snippet file="procs.java" />
 
@@ -213,7 +245,9 @@ Kotlin uses the JVM's `ProcessBuilder`, and `TimeSource.Monotonic` is its `Insta
 </ForLang>
 
 <ForLang only="csharp">
-`ProcessStartInfo.ArgumentList` takes one string per argument, so there is no shell, and `ExitCode` returns the code without throwing. `Stopwatch` is the monotonic clock, `DateTime.UtcNow` the wall clock, and `TimeSpan` is signed. C# can change its own environment, and a child started afterwards sees it. `Environment.Exit` in a `try` block skips `finally` ([docs](https://learn.microsoft.com/en-us/dotnet/api/system.environment.exit)):
+`ProcessStartInfo.ArgumentList` takes one string per argument, so there's no shell, and `ExitCode` returns the code without throwing. `Stopwatch` is the monotonic clock, `DateTime.UtcNow` the wall clock, and `TimeSpan` is signed.
+
+C# can change its own environment, and a child started afterwards sees it. `Environment.Exit` in a `try` block skips `finally` ([docs](https://learn.microsoft.com/en-us/dotnet/api/system.environment.exit)):
 
 <Snippet file="procs.cs" />
 
@@ -228,7 +262,9 @@ Kotlin uses the JVM's `ProcessBuilder`, and `TimeSource.Monotonic` is its `Insta
 </ForLang>
 
 <ForLang only="python">
-`subprocess.run` with a list uses no shell. A failing program is a `returncode` unless `check=True` raises. `input=` writes the child's stdin and closes it, `timeout=` kills the child and raises, and a signal-killed child has a negative `returncode`. `timedelta` is signed. `sys.exit` raises `SystemExit`, so `finally` runs, more like returning from `main`; `os._exit` is `process::exit`:
+`subprocess.run` with a list uses no shell. A failing program is a `returncode` unless `check=True` raises. `input=` writes the child's stdin and closes it, `timeout=` kills the child and raises, and a signal-killed child has a negative `returncode`.
+
+`timedelta` is signed. `sys.exit` raises `SystemExit`, so `finally` runs, more like returning from `main`; `os._exit` is `process::exit`:
 
 <Snippet file="procs.py" />
 
@@ -250,7 +286,9 @@ Kotlin uses the JVM's `ProcessBuilder`, and `TimeSource.Monotonic` is its `Insta
 </ForLang>
 
 <ForLang only="typescript">
-`spawnSync` takes an array of arguments, with no shell, and reports a failing program as a `status`; `execFileSync` throws. Its `input` option writes the child's stdin and closes it, `timeout` kills the child, and a signal-killed child has `status` `null` and a `signal` name. `process.exit` ends the program with timers pending ([Node docs](https://nodejs.org/api/process.html)). Node code is mostly asynchronous; Rust's `Command` blocks; the async one is Tokio's ([guide](/build/tokio/)):
+`spawnSync` takes an array of arguments, with no shell, and reports a failing program as a `status`; `execFileSync` throws. Its `input` option writes the child's stdin and closes it, `timeout` kills the child, and a signal-killed child has `status` `null` and a `signal` name.
+
+`process.exit` ends the program with timers pending ([Node docs](https://nodejs.org/api/process.html)). Node code is mostly asynchronous; Rust's `Command` blocks, and the async one is Tokio's ([guide](/build/tokio/)):
 
 <Snippet file="procs.ts" />
 
@@ -265,7 +303,9 @@ Kotlin uses the JVM's `ProcessBuilder`, and `TimeSource.Monotonic` is its `Insta
 </ForLang>
 
 <ForLang only="c cpp">
-`system("...")` and `popen` give one string to `/bin/sh`, so a `;` in an argument starts a second command. `Command` uses no shell unless you start `sh` yourself, so that text stays text (the `one; echo two` of `command-basic.rs`). `system` returns the raw wait status: `exit 3` is 768 and `WEXITSTATUS` gets the 3; a killed child is the signal number, and `WIFSIGNALED` says so ([man page](https://man7.org/linux/man-pages/man3/system.3.html)). Rust's `ExitStatus` wraps the same number: `raw` in `exit-status.rs` is 1280 for `exit 5` and 9 for `kill -9`:
+`system("...")` and `popen` give one string to `/bin/sh`, so a `;` in an argument starts a second command. `Command` uses no shell unless you start `sh` yourself, so that text stays text (the `one; echo two` of `command-basic.rs`).
+
+`system` returns the raw wait status: `exit 3` is 768 and `WEXITSTATUS` gets the 3; a killed child is the signal number, and `WIFSIGNALED` says so ([man page](https://man7.org/linux/man-pages/man3/system.3.html)). Rust's `ExitStatus` wraps the same number: `raw` in `exit-status.rs` is 1280 for `exit 5` and 9 for `kill -9`:
 
 <Snippet file="system.c" />
 </ForLang>
@@ -311,7 +351,7 @@ Write `port`: the first argument after the program name if it is a valid port nu
 </Exercise>
 
 <Exercise name="run-script" title="Run a script">
-Write `run_script`: run a shell script with `sh -c` in a given directory, with extra variables and text on its standard input, and give back what it printed and its exit code. A directory that does not exist is an `Err`; a script that exits non-zero is not. A watchdog ends a run that waits 10 seconds for input, since forgetting to close the pipe waits forever.
+Write `run_script`: run a shell script with `sh -c` in a given directory, with extra variables and text on its standard input, and give back what it printed and its exit code. A directory that doesn't exist is an `Err`; a script that exits non-zero isn't. A watchdog ends a run that waits 10 seconds for input, since forgetting to close the pipe waits forever.
 </Exercise>
 
 <Exercise name="time-left" title="How much time is left?">

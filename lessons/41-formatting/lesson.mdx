@@ -1,6 +1,8 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-[Macros, attributes and naming](/learn/macros-attributes-naming/#format-strings) owns the format-string syntax: `{}`, `{:?}`, `{0}`, `{name}`, width, precision and `{{`. This page covers what is behind it: which trait each letter calls, how to write those traits for your own types, and where the text goes. Outputs come from Linux on 64-bit ARM with Rust 1.99.1, a debug build.
+You wrote `impl Display`, then `{:>8}` on your type, and nothing lined up. That's not a bug: in Rust, padding is your `fmt`'s job, and this page shows the fix. It also covers which trait each `{:x}`-style letter calls, how to write `Debug` that hides a secret, where `write!` can send text, and why `2.5` rounds to `2`.
+
+The format-string syntax itself (`{}`, `{:?}`, `{0}`, `{name}`, width, precision and `{{`) is in [Macros, attributes and naming](/learn/macros-attributes-naming/#format-strings). Outputs are from Linux on 64-bit ARM, Rust 1.99.1, debug build.
 
 ## One trait for each letter
 
@@ -17,13 +19,17 @@ Every `{...}` calls a method of a trait on the value, and the letter after the c
 
 <Snippet file="traits.rs" />
 
-The program prints only whether the `{:p}` text starts with `0x`, because the address is different on every run. `{:x?}` is `Debug` with integers in hex. An integer has every trait in the table except `Pointer`, which is for references and pointers. The letters are a closed set: `{:K}` is an unknown format trait, and `{:p}` on an integer is E0277:
+The program prints only whether the `{:p}` text starts with `0x`, because the address is different on every run. `{:x?}` is `Debug` with integers in hex. An integer has every trait in the table except `Pointer`, which is for references and pointers.
+
+The letters are a closed set: `{:K}` is an unknown format trait, and `{:p}` on an integer is E0277:
 
 <Snippet file="unknown-letter.fail.rs" />
 
 ## Writing `Display`
 
-`impl Display` is one method, `fmt`, which gets a `&mut Formatter` (named `f`): the destination for the text, plus the **spec**, everything after the colon (`>8`, `.2`, `#x`). It also gives you `to_string()`, through a blanket impl ([Common traits](/learn/common-traits/#the-rules-between-traits)); the [`ToString` docs](https://doc.rust-lang.org/std/string/trait.ToString.html) say to implement `Display`, not `ToString`. What you can do with the `Formatter`:
+`impl Display` is one method, `fmt`, which gets a `&mut Formatter` (named `f`). That holds the destination for the text, plus the **spec**: everything after the colon (`>8`, `.2`, `#x`).
+
+You also get `to_string()` for free, through a blanket impl ([Common traits](/learn/common-traits/#the-rules-between-traits)); the [`ToString` docs](https://doc.rust-lang.org/std/string/trait.ToString.html) say to implement `Display`, not `ToString`. What you can do with the `Formatter`:
 
 | Call | What it does |
 |---|---|
@@ -42,15 +48,19 @@ To see the spec your code receives, print it:
 
 <Snippet file="spec-dump.rs" />
 
-`{:*^+#012.3}` is fill `*`, centered, a sign, `#`, a `0` flag, width 12, precision 3. Nothing applies any of it: it is data, and each `fmt` decides what it means.
+`{:*^+#012.3}` is fill `*`, centered, a sign, `#`, a `0` flag, width 12, precision 3. Nothing applies any of it. It's data, and each `fmt` decides what it means.
 
 ## Width is your job
 
-[Common traits](/learn/common-traits/#printing-debug-and-display) showed the surprise; this is the cause. Padding is not applied to the text your `fmt` writes. `write!(f, "#{}", self.0)` starts a new format with an empty spec, so the caller's `{:>8}` is in `f` and nothing reads it. Three types, three behaviours:
+[Common traits](/learn/common-traits/#printing-debug-and-display) showed the surprise; this is the cause. Padding isn't applied to the text your `fmt` writes. `write!(f, "#{}", self.0)` starts a new format with an empty spec, so the caller's `{:>8}` sits in `f` and nothing reads it. Three types, three behaviours:
 
 <Snippet file="width-ignored.rs" />
 
-`Plain` ignores the width. `Padded` uses `f.pad`, which applies width, fill and alignment, and also **precision**: `{:.2}` cuts the text to two characters, which is why `#12345` became `#1`. `Forward` hands the spec to its `f64`, so `8.2` and `+.1` work for free. Use `pad` for text-like output and forwarding for a wrapper around a number. To pad several pieces as a whole, build the `String` first and then call `pad`.
+- `Plain` ignores the width.
+- `Padded` uses `f.pad`, which applies width, fill and alignment, and also **precision**: `{:.2}` cuts the text to two characters, which is why `#12345` became `#1`.
+- `Forward` hands the spec to its `f64`, so `8.2` and `+.1` work for free.
+
+Use `pad` for text-like output and forwarding for a wrapper around a number. To pad several pieces as a whole, build the `String` first and then call `pad`.
 
 `Debug` has the same rule. The [std::fmt docs](https://doc.rust-lang.org/std/fmt/index.html) say "alignment might not be implemented by some types. In particular, it is not generally implemented for the Debug trait", and suggest formatting first, then padding the result:
 
@@ -68,7 +78,7 @@ For a quick look, `{:?}` works, and `Debug` on a slice already passes the spec t
 
 <Snippet file="list-everyday.rs" />
 
-Those are the everyday answers. A `Display` wrapper is for a list inside a larger `format!` that takes the caller's spec. You cannot impl it for `Vec` (neither `Display` nor `Vec` is yours: [the orphan rule](/learn/traits/#why-the-orphan-rule-exists)), so wrap a slice. The loop forwards the spec to every item with `item.fmt(f)`, and `?` hands a failed write back:
+Those are the everyday answers. A `Display` wrapper is for a list inside a larger `format!` that takes the caller's spec. You can't impl it for `Vec` (neither `Display` nor `Vec` is yours: [the orphan rule](/learn/traits/#why-the-orphan-rule-exists)), so wrap a slice. The loop forwards the spec to every item with `item.fmt(f)`, and `?` hands a failed write back:
 
 <Snippet file="list.rs" />
 
@@ -76,7 +86,7 @@ Those are the everyday answers. A `Display` wrapper is for a list inside a large
 
 ## `Debug`: derive it, or build it
 
-`#[derive(Debug)]` is the default choice, and the std docs say "generally speaking, you should just derive a `Debug` implementation". Write it by hand when a field should not appear. The builders print the right shape and make `{:#?}` work for free:
+`#[derive(Debug)]` is the default choice, and the std docs say "generally speaking, you should just derive a `Debug` implementation". Write it by hand when a field shouldn't appear, such as a secret token. The builders print the right shape and make `{:#?}` work for free:
 
 <Snippet file="debug-manual.rs" />
 
@@ -84,15 +94,28 @@ Those are the everyday answers. A `Display` wrapper is for a list inside a large
 
 <Snippet file="debug-escapes.rs" />
 
-Tab, newline, control characters, the zero-width space `U+200B` and the combining accent after the `e` are escaped, and so is `"` in a string (a `'` only in a `char`), while `é`, `日本` and the emoji print as themselves. A float with no fraction prints as `1.0` in `Debug` and `1` in `Display`; `1e21` is `1e21` in `Debug` and all its digits in `Display`. [A later section](#debug-is-not-a-file-format) says why not to depend on the exact form.
+Tab, newline, control characters, the zero-width space `U+200B` and the combining accent after the `e` are escaped, and so is `"` in a string (a `'` only in a `char`). `é`, `日本` and the emoji print as themselves.
+
+Floats differ between the two traits too. A float with no fraction prints as `1.0` in `Debug` and `1` in `Display`; `1e21` is `1e21` in `Debug` and all its digits in `Display`. [A later section](#debug-is-not-a-file-format) says why not to depend on the exact form.
 
 ## Numbers
 
-The spec letters (`{:08.3}`, `{:+}`, `{:#x}`) are in [the earlier lesson](/learn/macros-attributes-naming/#format-strings). A precision cuts text and an integer ignores it (`{:.3}` of `"Hello"` is `Hel`, of `7` it is `7`). Zeros go after the sign (`{:08.3}` of `-3.14159` is `-003.142`), and a `bool` pads like text. `{:x}` of a negative integer shows the bits of its type (`-1i8` is `ff`, `-255i32` is `ffffff01`), and `{:e}` of `1234.5` is `1.2345e3`. `check-table.rs` asserts each of these. Floats have the odd cases:
+The spec letters (`{:08.3}`, `{:+}`, `{:#x}`) are in [the earlier lesson](/learn/macros-attributes-naming/#format-strings). A few results that surprise people (`check-table.rs` asserts each):
+
+- A precision cuts text and an integer ignores it: `{:.3}` of `"Hello"` is `Hel`, of `7` it's `7`.
+- Zeros go after the sign: `{:08.3}` of `-3.14159` is `-003.142`. A `bool` pads like text.
+- `{:x}` of a negative integer shows the bits of its type: `-1i8` is `ff`, `-255i32` is `ffffff01`.
+- `{:e}` of `1234.5` is `1.2345e3`.
+
+Floats have the odd cases:
 
 <Snippet file="floats.rs" />
 
-`0.30000000000000004` is what `0.1 + 0.2` produces in `f64`, not a formatting fault: `{}` prints enough digits to parse back to the same value (the third line checks it). `NaN` and the infinities print as words, and `-0.0` and `{:.0}` of `-0.5` keep their sign. For rounding, the std docs say "Rust uses round half-to-even": `0.5` and `2.5` give `0` and `2`, `1.5` and `3.5` give `2` and `4`, and the exact ties `0.125` and `0.375` give `0.12` and `0.38`. `2.675` gives `2.67` because it is not a tie: the nearest `f64` is a little below it (the last line prints 20 digits). Languages differ here: Java, Kotlin and JavaScript's `toFixed` round `0.5, 1.5, 2.5` to `1 2 3`, while Go, Python, C, C++ and C# print `0 2 2` like Rust (each language's tab below has its run).
+`0.30000000000000004` is what `0.1 + 0.2` produces in `f64`, not a formatting fault: `{}` prints enough digits to parse back to the same value (the third line checks it). `NaN` and the infinities print as words, and `-0.0` and `{:.0}` of `-0.5` keep their sign.
+
+Rounding is where people get caught. The std docs say "Rust uses round half-to-even": `0.5` and `2.5` give `0` and `2`, `1.5` and `3.5` give `2` and `4`, and the exact ties `0.125` and `0.375` give `0.12` and `0.38`. `2.675` gives `2.67` because it isn't a tie: the nearest `f64` is a little below it (the last line prints 20 digits).
+
+Languages differ here. Java, Kotlin and JavaScript's `toFixed` round `0.5, 1.5, 2.5` to `1 2 3`, while Go, Python, C, C++ and C# print `0 2 2` like Rust (each language's tab below has its run).
 
 ## Width and precision from variables
 
@@ -115,21 +138,27 @@ Only a plain name can be captured, not `{a + b}` or `{p.x}`; compute it first. A
 
 <Snippet file="destinations.rs" />
 
-A `String` and a byte destination need different traits, and both are called `Write`: `std::fmt::Write` writes text, `std::io::Write` writes bytes. Import the one you need, or both with `as _`, which brings in the methods without taking the name. Forget it and you get this:
+Two traits are both called `Write`, and they're easy to mix up. `std::fmt::Write` writes text (a `String`); `std::io::Write` writes bytes (a file, a `Vec<u8>`). Import the one you need, or both with `as _`, which brings in the methods without taking the name. Forget it and you get this:
 
 <Snippet file="write-no-import.fail.rs" />
 
-The runner shows both streams together. Buffering and `flush` are in [Files and I/O](/learn/files-io/). `dbg!` takes ownership of its argument, hence `dbg!(&name)`. The std docs say it "works exactly the same in release builds" and that its exact output "should not be relied upon": a quick look, not logging.
+The runner shows both streams together. Buffering and `flush` are in [Files and I/O](/learn/files-io/).
+
+`dbg!` takes ownership of its argument, hence `dbg!(&name)`. The std docs say it "works exactly the same in release builds" and that its exact output "should not be relied upon": it's for a quick look, not logging.
 
 <Snippet file="dbg.rs" />
 
 ## `format_args!`, and what `format!` costs
 
-`format!` builds a `String`, which keeps its text on the heap, so a non-empty `format!` allocates. `write!` into a buffer with room does not, and `format_args!` builds only a description of the text (a `fmt::Arguments`), which `println!` and `write!` are made from. This counts calls to the allocator, which are not time:
+`format!` builds a `String`, which keeps its text on the heap, so a non-empty `format!` allocates. `write!` into a buffer with room doesn't. `format_args!` builds only a description of the text (a `fmt::Arguments`), which `println!` and `write!` are made from. This program counts calls to the allocator (counts, not time):
 
 <Snippet file="allocations.rs" />
 
-`format!` allocated once for a short text and six times for `{n:>200}`, where the padding made the `String` grow again (this run's count, not a promise). `write!` allocated once into `String::new()` and never into a `String` with room. The last line passes a `format_args!` to a function that writes it to `io::sink()`: 0, so a function can take `fmt::Arguments` and pass it on with no `String` built. (Creating one alone could not fail the count, so the program measures the passing.) A logging wrapper forwards its arguments the same way ([the earlier lesson](/learn/macros-attributes-naming/#format-strings) left that for here):
+- `format!` allocated once for a short text and six times for `{n:>200}`, where the padding made the `String` grow again (this run's count, not a promise).
+- `write!` allocated once into `String::new()` and never into a `String` with room.
+- The last line passes a `format_args!` to a function that writes it to `io::sink()`: 0. So a function can take `fmt::Arguments` and pass it on with no `String` built. (Creating one alone couldn't fail the count, so the program measures the passing.)
+
+A logging wrapper forwards its arguments the same way ([the earlier lesson](/learn/macros-attributes-naming/#format-strings) left that for here):
 
 <Snippet file="format-args.rs" />
 
@@ -150,7 +179,9 @@ Go has one hook, `String()`, and `%v`, `%+v` and `%s` all call it when it exists
 | `%q` | `{:?}` on a string or char |
 | `%x %08b %6.2f` | `{:x} {:08b} {:6.2}` |
 
-`%e` of 1234.5 prints `1.234500e+03` and `%x` of -255 prints `-ff`; Rust prints `1.2345e3` and, for an `i32`, `ffffff01`. Go's width applies to the text `String()` returns, so a Stringer pads with no work; Rust pads only if the impl calls `pad` or forwards the spec. A wrong verb or a missing argument builds in Go and is written into the output (`%!d(string=text)`, `%!d(MISSING)`); `go vet` flags both when run (the page's runner only builds).
+`%e` of 1234.5 prints `1.234500e+03` and `%x` of -255 prints `-ff`; Rust prints `1.2345e3` and, for an `i32`, `ffffff01`.
+
+Go's width applies to the text `String()` returns, so a Stringer pads with no work; Rust pads only if the impl calls `pad` or forwards the spec. A wrong verb or a missing argument builds in Go and is written into the output (`%!d(string=text)`, `%!d(MISSING)`); `go vet` flags both when run (the page's runner only builds).
 
 <Snippet file="width-stringer.go" />
 
@@ -193,7 +224,16 @@ C#'s `IFormattable` hands the string `"F1"` in `{t:F1}` to the type's own `ToStr
 | `__format__(self, spec)` (Python) | `fmt` with a `Formatter` |
 | `f"{x=}"` (Python) | `dbg!(&x)` |
 
-`f"{obj:>8}"` raises `TypeError` unless the class defines `__format__`; `!s` converts first. Rust compiles `{:>8}` on any `Display` type and ignores the width unless `fmt` uses it. The mini-language is close to Python's, with differences that bite: `{:e}` of 1234.5 is `1.234500e+03` in Python and `1.2345e3` in Rust; `{:x}` of -255 is `-ff` in Python and `ffffff01` for an `i32` in Rust; a `bool` pads like a number in Python (`    1`) and like text in Rust; `{:.3}` of an integer is a `ValueError` in Python, and ignored in Rust. A Rust `Vec` has no `Display`, where Python's `str(list)` uses `repr` for the items, so `{:?}` is what you write. `toLocaleString("de-DE")` printed `1.234.567,5`.
+`f"{obj:>8}"` raises `TypeError` unless the class defines `__format__`; `!s` converts first. Rust compiles `{:>8}` on any `Display` type and ignores the width unless `fmt` uses it.
+
+The mini-language is close to Python's, with differences that bite:
+
+- `{:e}` of 1234.5 is `1.234500e+03` in Python and `1.2345e3` in Rust.
+- `{:x}` of -255 is `-ff` in Python and `ffffff01` for an `i32` in Rust.
+- A `bool` pads like a number in Python (`    1`) and like text in Rust.
+- `{:.3}` of an integer is a `ValueError` in Python, and ignored in Rust.
+
+A Rust `Vec` has no `Display`, where Python's `str(list)` uses `repr` for the items, so `{:?}` is what you write. `toLocaleString("de-DE")` printed `1.234.567,5`.
 
 `__format__` receives the spec as a string and can invent letters. Rust's `Formatter` gets it parsed (`width()`, `precision()`, `alternate()`), so there is no way to add a letter; a custom mode is a wrapper type.
 
@@ -203,7 +243,11 @@ C#'s `IFormattable` hands the string `"F1"` in `{t:F1}` to the type's own `ToStr
 </ForLang>
 
 <ForLang only="c cpp">
-C's `printf` trusts you to match each `%` letter to the argument. [Macros, attributes and naming](/learn/macros-attributes-naming/#format-strings) ran a mismatch: GCC 14 warns under `-Wall` (the runner's flag), and plain `gcc` gives no warning. That trap is C's. C++20 `std::format` checks the string, argument count and types at compile time, like Rust: g++ 14 rejected `std::format("{:d}", "text")`, `std::format("{} {}", 1)` and `{:>8}` on a `formatter` whose `parse` takes no spec (`check-format-errors.fail.cpp`). The last is stricter than Rust, where `fmt` receives a spec and may ignore it (`Plain`). `%e` and `%f` differ from Rust's `{:e}` and `{}`:
+C's `printf` trusts you to match each `%` letter to the argument. [Macros, attributes and naming](/learn/macros-attributes-naming/#format-strings) ran a mismatch: GCC 14 warns under `-Wall` (the runner's flag), and plain `gcc` gives no warning. That trap is C's.
+
+C++20 `std::format` checks the string, argument count and types at compile time, like Rust: g++ 14 rejected `std::format("{:d}", "text")`, `std::format("{} {}", 1)` and `{:>8}` on a `formatter` whose `parse` takes no spec (`check-format-errors.fail.cpp`). The last is stricter than Rust, where `fmt` receives a spec and may ignore it (`Plain`).
+
+`%e` and `%f` differ from Rust's `{:e}` and `{}`:
 
 <Snippet file="round.c" />
 
@@ -257,7 +301,9 @@ The std docs for [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html) s
 
 ## No locale
 
-Some languages change formatting by the machine's language settings: C's `printf` follows `setlocale` ([man page](https://man7.org/linux/man-pages/man3/setlocale.3.html)), C# follows [`CultureInfo.CurrentCulture`](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo.currentculture), and Java's `String.format` uses a `Locale`. The C and C# behaviour is from their docs, not run (this image has no German locale or culture data), so there a `1.5` may print as `1,5`. Rust's formatting does not. The [docs](https://doc.rust-lang.org/std/fmt/index.html#localization) say the format functions "do not have any concept of locale and will produce the same results on all systems regardless of user configuration". There is no thousands separator and no way to choose a decimal comma. People use crates for that, [`num-format`](https://crates.io/crates/num-format) for grouping and [ICU4X](https://crates.io/crates/icu) for full locale data; this page has not run either.
+Rust's formatting prints the same on every machine. The [docs](https://doc.rust-lang.org/std/fmt/index.html#localization) say the format functions "do not have any concept of locale and will produce the same results on all systems regardless of user configuration". That means no thousands separator and no way to choose a decimal comma. People use crates for that, [`num-format`](https://crates.io/crates/num-format) for grouping and [ICU4X](https://crates.io/crates/icu) for full locale data; this page hasn't run either.
+
+Other languages change formatting by the machine's language settings: C's `printf` follows `setlocale` ([man page](https://man7.org/linux/man-pages/man3/setlocale.3.html)), C# follows [`CultureInfo.CurrentCulture`](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo.currentculture), and Java's `String.format` uses a `Locale`. There a `1.5` may print as `1,5`. The C and C# behaviour is from their docs, not run (this image has no German locale or culture data).
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 

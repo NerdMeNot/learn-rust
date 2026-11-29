@@ -1,10 +1,16 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs come from Linux on 64-bit ARM with Rust 1.99.1, edition 2024, debug build. No program here prints the result of undefined behavior, because that result is not predictable (defined below).
+You may never write `unsafe` yourself, and your program still runs on code that does. This page is about reading it with a sharp eye: what the keyword actually allows, what you promise in return, and the five questions to ask of any `unsafe` block you review.
+
+Outputs are from Linux on 64-bit ARM, Rust 1.99.1, edition 2024, debug build. No program here prints the result of undefined behavior, because that result isn't predictable (defined below).
 
 ## What `unsafe` unlocks
 
-The Rust Book says it plainly: ["`unsafe` doesn't turn off the borrow checker or disable any of Rust's other safety checks"](https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html#performing-unsafe-superpowers). It lets you do five more things. The compiler cannot check any of them, so each comes with a promise, and breaking one is *undefined behavior* (UB). That is not an exception, a crash you can reproduce or a wrong answer. A program with UB has no defined meaning: the compiler may assume it never happens, so the program can do anything, including look fine until the optimizer changes. The [Nomicon](https://doc.rust-lang.org/nomicon/what-unsafe-does.html) says UB "gives the compiler full rights to do arbitrarily bad things to your program". The Reference's [list](https://doc.rust-lang.org/reference/behavior-considered-undefined.html) of what counts, which is not exhaustive, includes data races, accessing a dangling or misaligned place, and producing an invalid value such as a `bool` that is not 0 or 1. To *dereference* a pointer is to read or write the value at its address.
+The Rust Book says it plainly: ["`unsafe` doesn't turn off the borrow checker or disable any of Rust's other safety checks"](https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html#performing-unsafe-superpowers). It lets you do five more things. The compiler can't check any of them, so each comes with a promise, and breaking one is *undefined behavior* (UB).
+
+UB isn't an exception, a crash you can reproduce or a wrong answer. A program with UB has no defined meaning: the compiler may assume it never happens, so the program can do anything, including look fine until the optimizer changes. The [Nomicon](https://doc.rust-lang.org/nomicon/what-unsafe-does.html) says UB "gives the compiler full rights to do arbitrarily bad things to your program".
+
+The Reference's [list](https://doc.rust-lang.org/reference/behavior-considered-undefined.html) of what counts, which isn't exhaustive, includes data races, accessing a dangling or misaligned place, and producing an invalid value such as a `bool` that isn't 0 or 1. (To *dereference* a pointer is to read or write the value at its address.)
 
 | `unsafe` lets you | You promise |
 |---|---|
@@ -14,37 +20,53 @@ The Rust Book says it plainly: ["`unsafe` doesn't turn off the borrow checker or
 | implement an `unsafe trait` | you meet the contract the trait states ([`Send` and `Sync`](/learn/send-sync/) are the ones you meet) |
 | read a field of a `union` (all its fields share the same bytes) | the bytes are a valid value of that field's type |
 
-The [Reference](https://doc.rust-lang.org/reference/unsafety.html) lists a few more, such as declaring an `extern` block and applying an `unsafe` attribute; these five are the ones you will meet first. Each appears in this program, and the `ZeroIsValid` trait shows the pattern for a trait: its author writes the contract, and each `unsafe impl` signs it.
+The [Reference](https://doc.rust-lang.org/reference/unsafety.html) lists a few more, such as declaring an `extern` block and applying an `unsafe` attribute; these five are the ones you'll meet first. Each appears in this program. The `ZeroIsValid` trait shows the pattern for a trait: its author writes the contract, and each `unsafe impl` signs it.
 
 <Snippet file="five.rs" />
 
-Without the `unsafe` blocks, the dereference, the call, the `static mut` and the union read are each an E0133 error, as in the gotcha above. And the block does not switch the borrow checker off: two `&mut` into one vector are still refused inside it.
+Without the `unsafe` blocks, the dereference, the call, the `static mut` and the union read are each an E0133 error, as in the gotcha above. And the block doesn't switch the borrow checker off: two `&mut` into one vector are still refused inside it.
 
 <Snippet file="still-checked.fail.rs" />
 
 ## Should you write it?
 
-Usually not. It is needed to call C or an operating system, to build a primitive such as `Vec` that safe Rust cannot express, and for a structure the borrow checker rejects (the [borrow checker lesson](/learn/borrow-checker/) lists the safe alternatives first). It is not a speed switch. If you know `sun.misc.Unsafe` as the Java way to go faster, do not carry that over: `get_unchecked` skips one check and hands you a proof to write, and this page has no timing. Try safe code, then std (`split_at_mut`, `swap`, `mem::take`), then a well-used crate, and only then your own block, small and commented, behind a safe function.
+Usually not. It's needed to call C or an operating system, to build a primitive such as `Vec` that safe Rust can't express, and for a structure the borrow checker rejects (the [borrow checker lesson](/learn/borrow-checker/) lists the safe alternatives first).
+
+It isn't a speed switch. If you know `sun.misc.Unsafe` as the Java way to go faster, don't carry that over: `get_unchecked` skips one check and hands you a proof to write, and this page has no timing.
+
+The order to try things: safe code, then std (`split_at_mut`, `swap`, `mem::take`), then a well-used crate, and only then your own block, small and commented, behind a safe function.
 
 ## Raw pointers
 
-A raw pointer, `*const T` or `*mut T`, is an address with a type and nothing else: no lifetime, no promise that it is valid, and it can be null or dangling (pointing at memory that is gone). You can make one from a reference (`&raw const x`, `&raw mut x`, or `as_ptr()`), and arithmetic that only produces a pointer (`wrapping_add`) is safe too. Reading or writing through one is the unsafe part.
+A raw pointer, `*const T` or `*mut T`, is an address with a type and nothing else: no lifetime, no promise that it's valid, and it can be null or dangling (pointing at memory that's gone).
+
+Making one is safe. You can take one from a reference (`&raw const x`, `&raw mut x`, or `as_ptr()`), and arithmetic that only produces a pointer (`wrapping_add`) is safe too. Reading or writing through one is the unsafe part.
 
 <Snippet file="raw-pointers.rs" />
 
-Safe code cannot get a dangling reference, but it can make a dangling pointer. Reading this one would be undefined behavior, so it only checks for null:
+Safe code can't get a dangling reference, but it can make a dangling pointer. Reading this one would be undefined behavior, so the program only checks for null:
 
 <Snippet file="dangling.rs" />
 
-The compiler does not follow raw pointers, so it cannot tell you two of them overlap. That is the second half of "you promise": here `a` and `b` point at the same `n` and nothing complains (with two `&mut n` it would be E0499).
+The compiler doesn't follow raw pointers, so it can't tell you two of them overlap. That is the second half of "you promise": here `a` and `b` point at the same `n` and nothing complains (with two `&mut n` it would be E0499).
 
 <Snippet file="raw-alias.rs" />
 
-Raw pointers may alias, as in C. References may not: a `&mut` is a promise that nothing else reaches that place, like a C `restrict` pointer, and merely creating two `&mut` to one place is UB even if neither is used. Turning raw pointers back into references is a common way to get UB inside `unsafe`.
+Raw pointers may alias, as in C. References may not: a `&mut` is a promise that nothing else reaches that place, like a C `restrict` pointer. Merely creating two `&mut` to one place is UB, even if neither is used. That makes turning raw pointers back into references a common way to get UB inside `unsafe`.
 
 ## `unsafe fn`, blocks and `// SAFETY:` comments
 
-The `unsafe` keyword has two jobs, and the [Reference](https://doc.rust-lang.org/reference/unsafe-keyword.html) names them: it is "used to create or discharge the obligation to prove something safe". An `unsafe fn` creates an obligation: its caller must meet the conditions it lists. An `unsafe` block discharges one: the author says "I checked". The habit that makes this readable is two comments. On the function, a `# Safety` section in the docs lists the conditions, as [`get_unchecked`](https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked) does ("Calling this method with an out-of-bounds index is undefined behavior"). On each block, a `// SAFETY:` comment says why the conditions hold *here*. The Book calls the `SAFETY` comment idiomatic. Clippy can ask for both: `missing_safety_doc` is on by default for a `pub unsafe fn`, `undocumented_unsafe_blocks` is opt-in (the page build does not run Clippy).
+The `unsafe` keyword has two jobs, and the [Reference](https://doc.rust-lang.org/reference/unsafe-keyword.html) names them: it is "used to create or discharge the obligation to prove something safe".
+
+- An `unsafe fn` **creates** an obligation: its caller must meet the conditions it lists.
+- An `unsafe` block **discharges** one: the author says "I checked".
+
+The habit that makes this readable is two comments:
+
+- On the function, a `# Safety` section in the docs lists the conditions, as [`get_unchecked`](https://doc.rust-lang.org/std/primitive.slice.html#method.get_unchecked) does ("Calling this method with an out-of-bounds index is undefined behavior").
+- On each block, a `// SAFETY:` comment says why the conditions hold *here*. The Book calls the `SAFETY` comment idiomatic.
+
+Clippy can ask for both: `missing_safety_doc` is on by default for a `pub unsafe fn`, `undocumented_unsafe_blocks` is opt-in (the page build doesn't run Clippy).
 
 Since the 2024 edition, the body of an `unsafe fn` is no longer an unsafe block. The [edition guide](https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-op-in-unsafe-fn.html) says the `unsafe_op_in_unsafe_fn` lint "now warns by default" (warning-level output is not shown on this page, so the snippet denies it to show the message):
 
@@ -54,7 +76,9 @@ Keep blocks small, as the Book advises.
 
 ## A safe function over unsafe code
 
-The aim is not to scatter `unsafe` through a program. It is to hide it behind a function that is safe to call, whose checks make the promise true for every input. The classic case is `split_at_mut`: two non-overlapping `&mut` halves of one slice. Safe Rust cannot write it, because the borrow checker sees two borrows of `v`, even though they cover different elements:
+This is the whole craft. The aim isn't to scatter `unsafe` through a program. It's to hide it behind a function that's safe to call, whose checks make the promise true for every input.
+
+The classic case is `split_at_mut`: two non-overlapping `&mut` halves of one slice. Safe Rust can't write it, because the borrow checker sees two borrows of `v`, even though they cover different elements:
 
 <Snippet file="split-naive.fail.rs" />
 
@@ -70,13 +94,13 @@ Who is responsible for what?
 | `split_at_mut` (a safe `fn`) | its author, for **every** caller and input | the `assert!`, and the comment above the block |
 | a private field that must stay true (an *invariant*) | the module that owns it ([Modules](/learn/modules/)) | no code outside can break it |
 
-If the `assert!` were missing, a safe call with a big `mid` could create slices past the end. Such a function is called *unsound*: safe code can cause undefined behavior through it. With the check, a bad input is a panic, which is defined:
+If the `assert!` were missing, a safe call with a big `mid` could create slices past the end. Such a function is called *unsound*: safe code can cause undefined behavior through it. With the check, a bad input is a panic, which is defined behavior:
 
 <Snippet file="split-panic.panic.rs" />
 
 `Vec` is built the same way. By the [documentation](https://doc.rust-lang.org/std/vec/struct.Vec.html#guarantees) it is "a (pointer, capacity, length) triplet", with `len` initialized elements followed by `capacity - len` uninitialized ones. Safe methods are the only code that can change `len`, so they can keep it true, and safe code never sees the uninitialized slots.
 
-This is also why Rust's standard library needs `unsafe` when Java's `ArrayList` and Python's `list` do not. They sit on a layer that is already unchecked: `ArrayList` on an array the JVM allocates and bounds-checks (HotSpot is C++), a `list` on C code inside CPython. Rust has no such runtime underneath, so that layer is Rust: a small amount of `unsafe` inside `Vec` and friends, behind safe methods.
+This is also why Rust's standard library needs `unsafe` when Java's `ArrayList` and Python's `list` don't. They sit on a layer that's already unchecked: `ArrayList` on an array the JVM allocates and bounds-checks (HotSpot is C++), a `list` on C code inside CPython. Rust has no such runtime underneath, so that layer is Rust: a small amount of `unsafe` inside `Vec` and friends, behind safe methods.
 
 <Snippet file="vec-parts.rs" />
 
@@ -90,11 +114,11 @@ The same goes for `unsafe impl Send` and `Sync`: [Send and Sync](/learn/send-syn
 
 ## Calling C
 
-Rust cannot see inside a C function, so calling one is a main reason to need `unsafe`. In edition 2024 the block that declares them must itself be `unsafe`:
+Rust can't see inside a C function, so calling one is a main reason to need `unsafe`. In edition 2024 the block that declares them must itself be `unsafe`:
 
 <Snippet file="extern-block.fail.rs" />
 
-Each item inside is unsafe to call unless you mark it `safe`, which is you promising on the C function's behalf ([edition guide](https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-extern.html)). `sqrt` can carry that mark because it is defined for every `f64`; C's `abs` could not, because `abs(INT_MIN)` is undefined behavior in C.
+Each item inside is unsafe to call unless you mark it `safe`, which is you promising on the C function's behalf ([edition guide](https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-extern.html)). `sqrt` can carry that mark because it's defined for every `f64`. C's `abs` couldn't, because `abs(INT_MIN)` is undefined behavior in C.
 
 <Snippet file="ffi.rs" />
 
@@ -118,7 +142,7 @@ At run time the net has holes. In a debug build, the standard library checks som
 
 <Snippet file="precondition.panic.rs" />
 
-The runner builds only in debug, so a release build was not run. The proper tool is [Miri](https://github.com/rust-lang/miri), "an Undefined Behavior detection tool for Rust". It needs a nightly toolchain and is not installed in this site's image, so **not run here**. For C and C++ the equivalent is a sanitizer (below).
+The runner builds only in debug, so a release build wasn't run. The proper tool is [Miri](https://github.com/rust-lang/miri), "an Undefined Behavior detection tool for Rust". It needs a nightly toolchain and isn't installed in this site's image, so it's **not run here**. For C and C++ the equivalent is a sanitizer (below).
 
 ## Reviewing a block: five questions
 
@@ -132,7 +156,7 @@ When you read someone's `unsafe` block, or write your own, ask the questions tha
 | Is the memory **initialized**, and a valid value of the type? | an invalid value, such as the `bool` that held 3 |
 | Is anything else using the same memory (is it **aliased**)? | two `&mut` to one place, or a data race ([Send and Sync](/learn/send-sync/)) |
 
-A good `// SAFETY:` comment answers the ones that apply, with the reason: "`mid` is at most `len`, asserted above" answers the first and the last in `split_at_mut`. A comment that says "this is fine" answers none.
+A good `// SAFETY:` comment answers the ones that apply, with the reason: "`mid` is at most `len`, asserted above" answers the first and the last in `split_at_mut`. A comment that says "this is fine" answers none of them.
 
 ## How much `unsafe` is out there
 
@@ -141,7 +165,9 @@ A 2020 study ([Evans, Campbell and Soffa](https://arxiv.org/abs/2007.00752)) fou
 ## Translating from what you know
 
 <ForLang only="go">
-Go's `unsafe` package ["contains operations that step around the type safety of Go programs"](https://pkg.go.dev/unsafe), and its docs add that importing it may make a package "non-portable" and outside the Go 1 compatibility promise. Unlike Rust there is no block: any code in a file that imports it can use it. A typical use is a `[]byte` over a string's memory with no copy, where the docs say the bytes of a string must not be modified:
+Go's `unsafe` package ["contains operations that step around the type safety of Go programs"](https://pkg.go.dev/unsafe), and its docs add that importing it may make a package "non-portable" and outside the Go 1 compatibility promise. Unlike Rust there's no block: any code in a file that imports it can use it.
+
+A typical use is a `[]byte` over a string's memory with no copy, where the docs say the bytes of a string must not be modified:
 
 <Snippet file="view.go" />
 
@@ -229,7 +255,9 @@ Raw memory is a `DataView` over an `ArrayBuffer`, and it is bounds-checked:
 </ForLang>
 
 <ForLang only="c cpp">
-In C and C++ nothing in the language says which part is the unsafe part, so Rust's `unsafe` is not a new power; it is a line drawn around the places that use it, with stricter rules for references than C has ([Raw pointers](#raw-pointers)). The program below compiles, and AddressSanitizer reports the read one past the end of a three-element heap array (built with `gcc -g -fsanitize=address`; addresses and ids are placeholders in the page build). Without the sanitizer the same program compiles under `-Wall -Wextra`, prints a number and exits 0: nothing marks the bug.
+In C and C++ nothing in the language says which part is the unsafe part. So Rust's `unsafe` isn't a new power for you; it's a line drawn around the places that use it, with stricter rules for references than C has ([Raw pointers](#raw-pointers)).
+
+The program below compiles, and AddressSanitizer reports the read one past the end of a three-element heap array (built with `gcc -g -fsanitize=address`; addresses and ids are placeholders in the page build). Without the sanitizer the same program compiles under `-Wall -Wextra`, prints a number and exits 0: nothing marks the bug.
 
 <Snippet file="overflow.crash.asan.c" />
 
@@ -252,7 +280,9 @@ C++ has `at()` as a checked alternative, which you must choose each time. Rust's
 Each exercise has checks in `main`: replace the `todo!()` calls and run until it prints `all checks passed`. The starters compile and fail when run.
 
 <Exercise name="audit" title="Audit six unsafe blocks">
-Six functions have a `// SAFETY:` comment. For each, name the condition its block relies on and the code does not make true, using the choices in [the five questions](#reviewing-a-block-five-questions) (`NothingMissing` for the one that is sound). `slice::from_raw_parts(p, n)` builds a `&[T]` from a pointer and a length, the shared twin of `from_raw_parts_mut`. Do not call the functions: five are undefined behavior on some input, and Miri is not run here, so reading is the point. A wrong answer names the first wrong function and asks a question to reason from, not the answer.
+Six functions have a `// SAFETY:` comment. For each, name the condition its block relies on and the code doesn't make true, using the choices in [the five questions](#reviewing-a-block-five-questions) (`NothingMissing` for the one that's sound). `slice::from_raw_parts(p, n)` builds a `&[T]` from a pointer and a length, the shared twin of `from_raw_parts_mut`.
+
+Don't call the functions: five are undefined behavior on some input, and Miri isn't run here, so reading is the point. A wrong answer names the first wrong function and asks a question to reason from, not the answer.
 </Exercise>
 
 <Exercise name="wrap" title="Wrap an unsafe function">

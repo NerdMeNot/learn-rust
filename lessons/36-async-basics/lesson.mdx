@@ -1,10 +1,20 @@
 <p class="lr-layer" id="layer-toolkit">The toolkit</p>
 
-Outputs come from Linux on 64-bit ARM, Rust 1.99.1, debug mode. The programs use no crates, so you see what a runtime hides. After this page you can read `async fn`, `.await`, `Send` errors and `Pin` in library code, but not yet a typical Tokio handler: [Async with Tokio](/build/tokio/) comes next, and the last section lists what is missing.
+Call an `async fn` in Rust and nothing happens. No line of its body runs. That one fact explains most of what surprises people about async Rust, and this page builds it up from there with no crates, so you see what a runtime hides.
+
+By the end you can read `async fn`, `.await`, `Send` errors and `Pin` in library code, though not yet a typical Tokio handler: [Async with Tokio](/build/tokio/) comes next, and the last section lists what's missing. Outputs are from Linux on 64-bit ARM, Rust 1.99.1, debug build.
 
 ## A future is a value that has not run
 
-Calling an `async fn` runs none of its body. It returns a **future**, a value that stands for the work. The [`Future` docs](https://doc.rust-lang.org/std/future/trait.Future.html) say: "Futures alone are inert; they must be actively polled for the underlying computation to make progress." **Polling** is calling the future's `poll` method, which runs the body until it finishes or has to wait. Whatever does the polling is the **executor**, the core of a runtime; a future it owns and polls is a **task**. Read `block_on`, the smallest executor, as "call `poll` until it answers `Ready`"; the other lines are explained below.
+Calling an `async fn` runs none of its body. It returns a **future**, a value that stands for the work. The [`Future` docs](https://doc.rust-lang.org/std/future/trait.Future.html) say: "Futures alone are inert; they must be actively polled for the underlying computation to make progress."
+
+Three words to learn:
+
+- **Polling** is calling the future's `poll` method, which runs the body until it finishes or has to wait.
+- The **executor** is whatever does the polling, the core of a runtime.
+- A **task** is a future the executor owns and polls.
+
+Read `block_on`, the smallest executor, as "call `poll` until it answers `Ready`"; the other lines are explained below.
 
 <Snippet file="lazy.rs" />
 
@@ -16,11 +26,11 @@ If you call an `async fn` and ignore the result, the compiler warns (`unused_mus
 
 <Snippet file="unused-future.fail.rs" />
 
-The lint fires only on a discarded statement: `let _ = save();` and `drop(save());` stay silent (`check-unused-let.rs`), though the work never runs.
+Don't lean on it. The lint fires only on a discarded statement: `let _ = save();` and `drop(save());` stay silent (`check-unused-let.rs`), though the work never runs.
 
 ## Pending, Ready and the waker
 
-`poll` answers `Ready(value)` when the future is finished and `Pending` when it is not. Here is a future written by hand that is not ready the first time, and an `async fn` that waits on it:
+`poll` answers `Ready(value)` when the future is finished and `Pending` when it isn't. Here is a future written by hand that is not ready the first time, and an `async fn` that waits on it:
 
 <Snippet file="poll-once.rs" />
 
@@ -29,23 +39,23 @@ The lint fires only on a discarded statement: `let _ = save();` and `drop(save()
 - An `.await` on a future that is already `Ready` does not stop: the last line shows one poll.
 - `wake_by_ref` is the future saying "poll me again soon".
 
-A real executor sleeps instead of looping, and the waker wakes it. This one records whether it was woken and gives up rather than sleep forever. `Wake` turns an `Arc` of your own type into a `Waker`:
+A real executor sleeps instead of looping, and the waker wakes it. This one records whether it was woken, and gives up rather than sleep forever. `Wake` turns an `Arc` of your own type into a `Waker`:
 
 <Snippet file="wake.rs" />
 
-The first future woke the executor before each `Pending`, so it was polled again and finished. The second never asked: a real executor would wait for a wake-up that never comes. A runtime stores the waker and calls it when a timer fires or a socket has data ([Tokio guide](/build/tokio/)).
+The first future woke the executor before each `Pending`, so it was polled again and finished. The second never asked, and a real executor would wait for a wake-up that never comes. A runtime stores the waker and calls it when a timer fires or a socket has data ([Tokio guide](/build/tokio/)).
 
 ## The standard library has no runtime
 
-Nothing in [`std::future`](https://doc.rust-lang.org/std/future/index.html) runs a future, so `main` cannot be async: nothing would poll it.
+Nothing in [`std::future`](https://doc.rust-lang.org/std/future/index.html) runs a future, so `main` can't be async: nothing would poll it.
 
 <Snippet file="async-main.fail.rs" />
 
-That is why `#[tokio::main]` exists. A runtime is an event loop, which learns when timers fire and sockets are readable, plus a scheduler, which decides which task to poll next. Node and `asyncio.run` hide this loop; `block_on` is the smallest. The language gives you `async`, `.await` and `Future`, and the scheduler is a library you choose.
+That's why `#[tokio::main]` exists. A runtime is an event loop, which learns when timers fire and sockets are readable, plus a scheduler, which decides which task to poll next. Node and `asyncio.run` hide this loop; `block_on` is the smallest one. The language gives you `async`, `.await` and `Future`. The scheduler is a library you choose.
 
 ## Two futures on one thread: join
 
-To make progress on two futures, poll both. `std::future::join!` is experimental on 1.99.1 (E0658; `check-join-unstable.fail.rs`), so here it is by hand; `poll_fn` turns a closure into a future. A finished future is left alone: the `Future` docs warn that polling after `Ready` may panic or block forever.
+To make progress on two futures, poll both. `std::future::join!` is experimental on 1.99.1 (E0658; `check-join-unstable.fail.rs`), so here it is by hand; `poll_fn` turns a closure into a future. A finished future is left alone, because the `Future` docs warn that polling after `Ready` may panic or block forever.
 
 <Snippet file="join.rs" />
 
@@ -63,7 +73,9 @@ The first block borrowed `name`, so `name` was still ours. `async move` took it,
 
 ## A future that must cross threads is `Send`
 
-Tokio's default runtime is multi-threaded: the [`#[tokio::main]` docs](https://docs.rs/tokio/latest/tokio/attr.main.html) say `multi_thread` "is the default flavor". A task can then resume on another worker thread after any `.await`, so [`spawn`](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html) asks for `Send` ([Send and Sync](/learn/send-sync/)) and `'static`, as `thread::spawn` does ([Reading signatures](/learn/reading-signatures/#threadspawn-three-bounds-at-once); [`'static`](/learn/lifetimes/#static)). The `spawn` below calls `thread::spawn`, so the bound is real. A future holds everything alive across an `.await`, so an `Rc` there makes it not `Send`:
+Here async meets threads. Tokio's default runtime is multi-threaded: the [`#[tokio::main]` docs](https://docs.rs/tokio/latest/tokio/attr.main.html) say `multi_thread` "is the default flavor". A task can then resume on another worker thread after any `.await`, so [`spawn`](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html) asks for `Send` ([Send and Sync](/learn/send-sync/)) and `'static`, as `thread::spawn` does ([Reading signatures](/learn/reading-signatures/#threadspawn-three-bounds-at-once); [`'static`](/learn/lifetimes/#static)).
+
+The `spawn` below calls `thread::spawn`, so the bound is real. A future holds everything alive across an `.await`, so an `Rc` there makes it not `Send`:
 
 <Snippet file="send-rc.fail.rs" />
 
@@ -71,11 +83,13 @@ The first note says "future is not `Send` as this value is used across an await"
 
 <Snippet file="send-scope.rs" />
 
-An `Arc` there compiles too (`check-send-arc.rs`). Dropping early is less reliable than ending a block. On 1.99.1 a `drop(words)` before the wait does not help once the value was used:
+An `Arc` there compiles too (`check-send-arc.rs`). Dropping early is less reliable than ending a block. On 1.99.1 a `drop(words)` before the wait doesn't help once the value was used:
 
 <Snippet file="send-drop.fail.rs" />
 
-A value that was only created and then dropped is accepted (`check-send-drop-unused.rs`), but I found no documented rule, so end the block. A lock is the same: [`Mutex::lock`](/learn/shared-state/) returns a guard, and one held across an `.await` makes the future not `Send`:
+A value that was only created and then dropped is accepted (`check-send-drop-unused.rs`), but I found no documented rule, so end the block.
+
+A lock is the same story: [`Mutex::lock`](/learn/shared-state/) returns a guard, and one held across an `.await` makes the future not `Send`:
 
 <Snippet file="send-guard.fail.rs" />
 
@@ -83,20 +97,22 @@ A guard used and then dropped still fails (`check-send-guard-drop.fail.rs`); one
 
 ## What the keyword costs: function colour
 
-A plain function cannot `.await`. It needs a runtime or a `block_on`:
+A plain function can't `.await`. It needs a runtime or a `block_on`:
 
 <Snippet file="async-color.fail.rs" />
 
-This is **function colour**: async and plain functions are two kinds, and a plain one cannot wait on an async one, so callers turn async or carry a runtime. Libraries split too: `std::fs` and `std::net` block the calling thread, so async code uses a runtime's own I/O types, and a crate usually serves one world. Some runtimes avoid the split by parking a blocked call themselves. Rust has no runtime in `std` to do that, so it marks each wait in the types. You pay with the split, and get a future you can store, drop or poll by hand.
+This is **function colour**: async and plain functions are two kinds, and a plain one can't wait on an async one, so callers turn async or carry a runtime. Libraries split too. `std::fs` and `std::net` block the calling thread, so async code uses a runtime's own I/O types, and a crate usually serves one world.
+
+Some runtimes avoid the split by parking a blocked call themselves. Rust has no runtime in `std` to do that, so it marks each wait in the types. You pay with the split, and in return you get a future you can store, drop or poll by hand.
 
 ## Translating from what you know
 
 <ForLang only="go java kotlin csharp python typescript">
-Two questions: when you call an async function, has it started? Does a function that may wait look different from one that does not?
+Two questions decide how your instincts transfer. When you call an async function, has it started? And does a function that may wait look different from one that doesn't?
 </ForLang>
 
 <ForLang only="typescript">
-A promise is eager: an `async function` body runs, up to its first `await`, before the call returns, and the `new Promise` executor runs at once. To delay, hold a function that starts the work. The last line shows `await` handing control back even for a resolved promise; a Rust `.await` on a `Ready` future does not.
+A promise is eager: an `async function` body runs, up to its first `await`, before the call returns, and the `new Promise` executor runs at once. To delay, hold a function that starts the work. The last line shows `await` handing control back even for a resolved promise; a Rust `.await` on a `Ready` future doesn't.
 
 <Snippet file="eager.ts" />
 
@@ -140,11 +156,15 @@ A `suspend fun` is the nearest thing to an `async fn`, and a colour too: a plain
 
 <Snippet file="colour.fail.kt" />
 
-Calling a `suspend fun` runs its body at once, inside the caller (the first lines below), where calling an `async fn` runs nothing. The unstarted `suspend { }` coroutine of the program above is the closer match to a future. Everyday Kotlin starts coroutines with `launch` and `async` from `kotlinx.coroutines`, a library like Rust's runtimes. `runBlocking` plays the role `block_on` plays in Rust: it runs the coroutines on the calling thread until they finish. A `launch` is scheduled at once, like `tokio::spawn`, but with one thread its body can run only when `main` suspends, here at `yield()`:
+Calling a `suspend fun` runs its body at once, inside the caller (the first lines below), where calling an `async fn` runs nothing. The unstarted `suspend { }` coroutine of the program above is the closer match to a future.
+
+Everyday Kotlin starts coroutines with `launch` and `async` from `kotlinx.coroutines`, a library like Rust's runtimes. `runBlocking` plays the role `block_on` plays in Rust: it runs the coroutines on the calling thread until they finish. A `launch` is scheduled at once, like `tokio::spawn`, but with one thread its body can run only when `main` suspends, here at `yield()`:
 
 <Snippet file="launch.kt" />
 
-A bare Rust future is different: it does nothing until polled or awaited. `CoroutineStart.LAZY` is nearer. The body did not run at creation or at `yield()`, only after `start()`; the `async` one started at `await()`. It is still a job in the scope: a `LAZY` launch that nobody started made `runBlocking` wait until the 30-second timeout killed my run. A Rust future nobody polls is dropped (with a warning).
+A bare Rust future is different: it does nothing until polled or awaited. `CoroutineStart.LAZY` is nearer. The body didn't run at creation or at `yield()`, only after `start()`; the `async` one started at `await()`.
+
+It's still a job in the scope, though: a `LAZY` launch that nobody started made `runBlocking` wait until the 30-second timeout killed my run. A Rust future nobody polls is dropped (with a warning).
 
 <Snippet file="lazy.kt" />
 </ForLang>
@@ -209,7 +229,11 @@ With nothing to keep, the future is 2 bytes. A `[u8; 1000]` used after the wait 
   caption="The future owns buf, because buf is used after the await. The program printed 2 and 1,002 bytes; the array is 1,000 of the 1,002. The 2 are a 1-byte YieldNow (printed) and one more byte, presumably where the body stopped. The order of the cells is not promised."
 />
 
-The Rust Book calls this a state machine ([Futures and the Async Syntax](https://doc.rust-lang.org/book/ch17-01-futures-and-syntax.html)). The future is that state, stored wherever its owner puts it, and not a pointer to a frame allocated elsewhere, which is how a C++20 coroutine works (see the C++ note). That is why Rust needs `Pin`. A future may hold a reference into its own fields across an `.await`, so moving it after the first poll could leave the reference pointing at the old place. `poll` therefore takes `Pin<&mut Self>`, a promise that the value will not move ([`std::pin`](https://doc.rust-lang.org/std/pin/index.html)), unless its type is `Unpin`, the marker for types that do not mind being moved. The future of an `async fn` is not `Unpin`. `pin!` pins on the stack and `Box::pin` on the heap; `Pin::new` needs `Unpin`, and the compiler points to the first two:
+The Rust Book calls this a state machine ([Futures and the Async Syntax](https://doc.rust-lang.org/book/ch17-01-futures-and-syntax.html)). The future is that state, stored wherever its owner puts it, and not a pointer to a frame allocated elsewhere, which is how a C++20 coroutine works (see the C++ note).
+
+That's why Rust needs `Pin`. A future may hold a reference into its own fields across an `.await`, so moving it after the first poll could leave the reference pointing at the old place. `poll` therefore takes `Pin<&mut Self>`, a promise that the value won't move ([`std::pin`](https://doc.rust-lang.org/std/pin/index.html)), unless its type is `Unpin`, the marker for types that don't mind being moved.
+
+The future of an `async fn` isn't `Unpin`. `pin!` pins on the stack and `Box::pin` on the heap; `Pin::new` needs `Unpin`, and the compiler points you to the first two:
 
 <Snippet file="unpinned.fail.rs" />
 
@@ -219,7 +243,9 @@ Dropping a future between polls ends the work: everything it held is dropped and
 
 <Snippet file="cancel.rs" />
 
-In the second run `delivered` never printed and `dropped item 1` did: cleanup runs through `Drop` ([Common traits](/learn/common-traits/#drop-the-trait-behind-scope-exit)), which is a plain function and cannot `.await` (`check-drop-await.fail.rs`). The item was also lost: it left the queue and was never delivered. A future is **cancellation safe** if being dropped at an `.await` loses nothing; `forward` is not. The place this bites is `select!`. Tokio's [`select!`](https://docs.rs/tokio/latest/tokio/macro.select.html) returns "when the first branch completes, cancelling the remaining branches", and its docs list which methods are cancellation safe. `timeout` cancels its future the same way ([Tokio guide](/build/tokio/)).
+In the second run `delivered` never printed and `dropped item 1` did. Cleanup runs through `Drop` ([Common traits](/learn/common-traits/#drop-the-trait-behind-scope-exit)), which is a plain function and can't `.await` (`check-drop-await.fail.rs`).
+
+And the item was lost: it left the queue and was never delivered. A future is **cancellation safe** if being dropped at an `.await` loses nothing; `forward` isn't. The place this bites is `select!`. Tokio's [`select!`](https://docs.rs/tokio/latest/tokio/macro.select.html) returns "when the first branch completes, cancelling the remaining branches", and its docs list which methods are cancellation safe. `timeout` cancels its future the same way ([Tokio guide](/build/tokio/)).
 
 <ForLang only="go">
 In Go, `cancel()` on a `context` is a signal a goroutine must check. The worker that looks at `ctx` stopped before its first step; the one that never looks did all three. A dropped Rust future needs no check, because it is never polled again (the drop can land only at an `.await`):
@@ -243,7 +269,9 @@ This executor loops over a `Vec<Pin<Box<dyn Future>>>`, one pointer type for fut
 
 <Snippet file="executor.rs" />
 
-`polite` awaits between steps, so the tasks interleave. `blocker` has no `.await`, and `thread::sleep` stands in for a blocking call. It ran to the end before `b` got a turn, and `b1` came after the three sleeps: while a `poll` has not returned, the other tasks on that thread wait. Node's event loop has the same rule. The `Future` docs say slow work should be "offloaded to a thread pool (or something similar)"; the [Tokio guide](/build/tokio/) names the tool, `spawn_blocking`.
+`polite` awaits between steps, so the tasks interleave. `blocker` has no `.await`, and `thread::sleep` stands in for a blocking call. It ran to the end before `b` got a turn, and `b1` came after the three sleeps. While a `poll` hasn't returned, the other tasks on that thread wait. Node's event loop has the same rule.
+
+The `Future` docs say slow work should be "offloaded to a thread pool (or something similar)"; the [Tokio guide](/build/tokio/) names the tool, `spawn_blocking`.
 
 The last demo holds a std `Mutex` guard across an `.await`. The second task's `lock()` would block the only thread, and the holder could never resume: I ran that version and it hung until a timeout. The page uses `try_lock`, which reports `WouldBlock`. On a multi-thread runtime `lock()` ties up a worker thread instead.
 
@@ -255,13 +283,21 @@ A Go goroutine in a CPU loop does not starve the others on 1.27: the scheduler c
 
 ## Async or threads?
 
-`std` has native OS threads ([Threads](/learn/threads/)) and futures without a runtime. The [Async Book](https://rust-lang.github.io/async-book/) says async programming is "a good fit for systems which need to handle very many concurrent tasks and where those tasks spend a lot of time waiting". Two other reasons: cancellation, since a [`JoinHandle`](https://doc.rust-lang.org/std/thread/struct.JoinHandle.html) can `join` a thread or check `is_finished`, not stop it, while a future can be dropped; and crates, since axum, reqwest, tonic and sqlx are built on Tokio ([guide](/build/tokio/)).
+A reasonable default is threads, until your program mostly waits on many things or needs timeouts. `std` has native OS threads ([Threads](/learn/threads/)) and futures without a runtime. The [Async Book](https://rust-lang.github.io/async-book/) says async programming is "a good fit for systems which need to handle very many concurrent tasks and where those tasks spend a lot of time waiting". Two other reasons to pick it:
 
-Async does not split one task's computation across threads, and long CPU work stalls the thread it runs on. [Rayon and Tokio together](/build/rayon-tokio/) sends parallel CPU work to rayon and a blocking call to `spawn_blocking`. A reasonable default is threads, until your program mostly waits on many things or needs timeouts.
+- **Cancellation.** A [`JoinHandle`](https://doc.rust-lang.org/std/thread/struct.JoinHandle.html) can `join` a thread or check `is_finished`, not stop it, while a future can be dropped.
+- **Crates.** axum, reqwest, tonic and sqlx are built on Tokio ([guide](/build/tokio/)).
+
+Async doesn't split one task's computation across threads, and long CPU work stalls the thread it runs on. [Rayon and Tokio together](/build/rayon-tokio/) sends parallel CPU work to rayon and a blocking call to `spawn_blocking`.
 
 ## What you can read now
 
-The [Tokio guide](/build/tokio/) covers `#[tokio::main]`, `spawn`, `join!`, `timeout`, `select!` (with [what it drops](/build/tokio/#select-drops-the-losers)), `JoinHandle` errors, `spawn_blocking`, and a [lock held across an `.await`](/build/tokio/#a-lock-held-across-an-await). It does not cover the rest of this list. `?` works in an `async fn` that returns a `Result` ([Errors](/learn/errors/); `check-question-mark.rs`). Async closures (`async |n| ...`) compile on stable 1.99.1 (`check-async-closure.rs`). Streams (async iterators) have no stable `std` trait (`check-stream-unstable.fail.rs`), so you meet them in crates. An `async fn` in a trait works, but the trait is not dyn compatible (`check-dyn-async.fail.rs`).
+The [Tokio guide](/build/tokio/) covers `#[tokio::main]`, `spawn`, `join!`, `timeout`, `select!` (with [what it drops](/build/tokio/#select-drops-the-losers)), `JoinHandle` errors, `spawn_blocking`, and a [lock held across an `.await`](/build/tokio/#a-lock-held-across-an-await). It doesn't cover these four:
+
+- `?` works in an `async fn` that returns a `Result` ([Errors](/learn/errors/); `check-question-mark.rs`).
+- Async closures (`async |n| ...`) compile on stable 1.99.1 (`check-async-closure.rs`).
+- Streams (async iterators) have no stable `std` trait (`check-stream-unstable.fail.rs`), so you meet them in crates.
+- An `async fn` in a trait works, but the trait isn't dyn compatible (`check-dyn-async.fail.rs`).
 
 <p class="lr-layer" id="layer-practice">Practice</p>
 
@@ -278,7 +314,7 @@ Finish `race_two`: poll two futures in turn on one thread, `a` first, and return
 </Exercise>
 
 <Exercise name="send-fix" title="A task that can change threads">
-`register` adds a name to a shared list, waits, and returns the list's length after the wait. `main` requires the future to be `Send` and checks that nobody holds the lock during the wait. Write the natural draft first, guard held across the `.await`, and read the error; then fix it. `drop(guard)` after `guard.push(..)` does not fix it on 1.99.1. The file forbids `unsafe`.
+`register` adds a name to a shared list, waits, and returns the list's length after the wait. `main` requires the future to be `Send` and checks that nobody holds the lock during the wait. Write the natural draft first, guard held across the `.await`, and read the error; then fix it. `drop(guard)` after `guard.push(..)` doesn't fix it on 1.99.1. The file forbids `unsafe`.
 </Exercise>
 
 ## Read more
